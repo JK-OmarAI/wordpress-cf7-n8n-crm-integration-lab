@@ -1,62 +1,88 @@
-import os
+"""Seed the CF7 demo after initial WordPress installation on a fresh lab."""
+import argparse
+from pathlib import Path
 import subprocess
 
-docker_bin = r'C:\Users\om192\AppData\Local\Programs\DockerDesktop\resources\bin'
-env = os.environ.copy()
-env['PATH'] = f'{docker_bin};' + env['PATH']
-repo_dir = r'C:\Users\om192\Downloads\11_AI_Freelancer\case-studies\automation\wordpress-cf7-n8n-mock-crm-lab'
-docker_exe = os.path.join(docker_bin, 'docker.exe')
+ROOT = Path(__file__).resolve().parents[1]
+BOOTSTRAP = r"""
+define('DISABLE_WP_CRON', true);
+require 'wp-load.php';
+require_once ABSPATH . 'wp-admin/includes/plugin.php';
 
-def run_wp(*args):
-    cmd = [docker_exe, 'compose', 'exec', 'wordpress', 'wp'] + list(args) + ['--allow-root']
-    res = subprocess.run(cmd, cwd=repo_dir, env=env, capture_output=True, text=True)
-    if res.returncode != 0:
-        print(f"Error running wp {' '.join(args)}: {res.stderr}")
-    else:
-        print(f"WP: {res.stdout.strip()}")
-    return res
-
-# 1. Read cf7-form-template.html
-form_template_path = os.path.join(repo_dir, 'wordpress', 'cf7-form-template.html')
-with open(form_template_path, 'r', encoding='utf-8') as f:
-    form_content = f.read()
-
-# 2. Update post 4 meta _form
-# Contact Form 7 stores form markup in postmeta _form
-run_wp('post', 'meta', 'update', '4', '_form', form_content)
-
-# 3. Create or update static front page
-res = run_wp('post', 'list', '--post_type=page', '--name=lead-intake-demo', '--field=ID')
-page_id = res.stdout.strip()
-if not page_id:
-    res = run_wp('post', 'create', '--post_type=page', '--post_title=Lead Intake Demo', '--post_name=lead-intake-demo', '--post_status=publish', '--post_content=[contact-form-7 id="4" title="Contact form 1"]', '--porcelain')
-    page_id = res.stdout.strip()
-
-print(f"Landing page ID: {page_id}")
-run_wp('option', 'update', 'show_on_front', 'page')
-run_wp('option', 'update', 'page_on_front', page_id)
-
-# 4. Trigger plugin table activation
-php_code = """
+$integration = 'cf7-n8n-integration/cf7-n8n-integration.php';
+if (is_plugin_active($integration) && !get_option('cf7_lab_seeded')) {
+    fwrite(STDERR, "This site already has an independently configured integration.\n");
+    exit(1);
+}
+$secret = getenv('CF7_LAB_WEBHOOK_SECRET');
+if ($secret === false || $secret === '') {
+    fwrite(STDERR, "Missing local Compose webhook configuration.\n");
+    exit(1);
+}
+update_option('cf7_lab_seeded', 1);
+foreach (array('contact-form-7/wp-contact-form-7.php', $integration) as $plugin) {
+    $result = activate_plugin($plugin);
+    if (is_wp_error($result)) {
+        fwrite(STDERR, "Plugin activation failed.\n");
+        exit(1);
+    }
+}
+WPCF7_ContactForm::register_post_type();
+$saved_form = get_page_by_path('lead-intake-form', OBJECT, WPCF7_ContactForm::post_type);
+$form = $saved_form ? WPCF7_ContactForm::get_instance($saved_form)
+                    : WPCF7_ContactForm::get_template(array('title' => 'Lead Intake Form'));
+$form->set_properties(array(
+    'form' => stream_get_contents(STDIN),
+    'mail' => array(
+        'active' => true,
+        'sender' => 'CF7 Lab <wordpress@example.invalid>',
+        'recipient' => 'lab-inbox@example.invalid',
+        'subject' => 'WordPress lead capture: [your-name]',
+        'body' => "[your-name]\n[your-email]\n[your-message]",
+        'additional_headers' => '',
+        'attachments' => '',
+        'use_html' => false,
+        'exclude_blank' => false,
+    ),
+));
+$form_id = $form->save();
+if (!$form_id) {
+    fwrite(STDERR, "Could not save the lab form.\n");
+    exit(1);
+}
+update_option('cf7_lab_form_id', $form_id);
+update_option('cf7_n8n_webhook_url', 'http://n8n:5678/webhook/cf7-intake');
+update_option('cf7_n8n_webhook_secret', $secret);
+CF7_N8N_Integration::get_instance()->activate();
+switch_theme('cf7-lab-theme');
 global $wpdb;
-$table_name = $wpdb->prefix . 'cf7_n8n_outbox';
-$charset_collate = $wpdb->get_charset_collate();
-$sql = "CREATE TABLE IF NOT EXISTS $table_name (
-    id BIGINT(20) UNSIGNED NOT NULL AUTO_INCREMENT,
-    submission_id VARCHAR(128) NOT NULL,
-    payload LONGTEXT NOT NULL,
-    status VARCHAR(32) NOT NULL DEFAULT 'PENDING',
-    retry_count INT(11) NOT NULL DEFAULT 0,
-    last_error TEXT NULL,
-    created_at DATETIME NOT NULL,
-    updated_at DATETIME NOT NULL,
-    PRIMARY KEY (id),
-    UNIQUE KEY uk_submission_id (submission_id),
-    KEY idx_status (status)
-) $charset_collate;";
-require_once(ABSPATH . 'wp-admin/includes/upgrade.php');
-dbDelta($sql);
-echo 'Outbox table ensured. ';
+$table = $wpdb->prefix . 'cf7_n8n_outbox';
+if ($wpdb->get_var($wpdb->prepare('SHOW TABLES LIKE %s', $wpdb->esc_like($table))) !== $table) {
+    fwrite(STDERR, "Outbox table is missing.\n");
+    exit(1);
+}
+echo "Local CF7 form ready: " . $form_id . PHP_EOL;
 """
-run_wp('eval', php_code)
-print("WordPress CF7 setup completed successfully.")
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--fresh-lab", action="store_true",
+                        help="confirm this is a newly installed, dedicated local demo")
+    if not parser.parse_args().fresh_lab:
+        parser.error("only use this seed on a fresh dedicated lab")
+    template = (ROOT / "wordpress" / "cf7-form-template.html").read_bytes()
+    run = subprocess.run(
+        ["docker", "compose", "exec", "-T", "wordpress", "php", "-r", BOOTSTRAP],
+        cwd=ROOT, input=template, capture_output=True, timeout=30,
+        creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+    )
+    if not run.returncode and run.stdout.startswith(b"Local CF7 form ready: "):
+        print(run.stdout.decode().strip())
+        return 0
+    print("WordPress seed failed. Confirm initial WordPress installation and a fresh lab.")
+    return run.returncode or 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

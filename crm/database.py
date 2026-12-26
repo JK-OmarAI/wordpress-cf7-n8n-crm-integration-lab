@@ -91,3 +91,10 @@ def count_leads() -> int:
     count = cursor.fetchone()[0]
     conn.close()
     return count
+
+def mask_email(email: str) -> str:
+    if "@" in email:
+        user, domain = email.split("@", 1)
+        masked_user = user[0] + "***" if len(user) > 0 else "***"
+        return f"{masked_user}@{domain}"
+    return "***"

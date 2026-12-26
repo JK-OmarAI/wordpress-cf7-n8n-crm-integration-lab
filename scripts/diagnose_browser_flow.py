@@ -1,10 +1,9 @@
 import urllib.request
 import socket
-import json
 
-print("=== 1. Inspecting http://127.0.0.1:8080 ===")
+print("=== 1. Inspecting http://127.0.0.1:8088 ===")
 try:
-    req = urllib.request.Request("http://127.0.0.1:8080")
+    req = urllib.request.Request("http://127.0.0.1:8088")
     with urllib.request.urlopen(req, timeout=3) as r:
         html = r.read().decode("utf-8", errors="replace")
         print("HTTP Status:", r.status)
@@ -18,22 +17,11 @@ try:
             title = html.split("<title>")[1].split("</title>")[0]
             print("Document Title:", title)
 except Exception as e:
-    print("Failed to query 8080:", e)
+    print("Failed to query 8088:", e)
 
-print("\n=== 2. Probing /json/list (CEF remote debugging endpoint) ===")
-try:
-    req = urllib.request.Request("http://127.0.0.1:8080/json/list")
-    with urllib.request.urlopen(req, timeout=3) as r:
-        data = json.loads(r.read().decode("utf-8"))
-        print(f"Active CEF tabs ({len(data)}):")
-        for item in data[:5]:
-            print(" - Title:", item.get("title"), "| URL:", item.get("url"))
-except Exception as e:
-    print("Failed to query /json/list:", e)
-
-print("\n=== 3. Probing Stack Service Ports ===")
+print("\n=== 2. Probing Stack Service Ports ===")
 services = [
-    ("WordPress (Docker target)", 8080),
+    ("WordPress (Docker target)", 8088),
     ("n8n Webhook Engine", 5678),
     ("Mock CRM (FastAPI)", 8000),
     ("Mailpit Web UI", 8025),

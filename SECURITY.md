@@ -12,7 +12,7 @@ This repository contains exclusively synthetic mock data. No real personal ident
 
 ### B. Loopback Network Isolation
 All exposed host ports are bound strictly to `127.0.0.1`:
-- `127.0.0.1:8080` (WordPress)
+- `127.0.0.1:8088` (WordPress)
 - `127.0.0.1:5678` (n8n)
 - `127.0.0.1:8000` (Mock CRM)
 - `127.0.0.1:8025` (Mailpit UI)

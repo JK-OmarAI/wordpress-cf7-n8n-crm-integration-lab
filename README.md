@@ -1,9 +1,7 @@
-# WordPress Contact Form 7 → n8n CRM Integration Lab
+# WordPress Contact Form 7 → n8n CRM Integration Lab — V2
 
 [![Project Classification: Independent Local Reference Implementation](https://img.shields.io/badge/Classification-Independent%20Reference%20Implementation-blue.svg)](#disclaimer--integrity-notice)
 [![Data: Synthetic Only](https://img.shields.io/badge/Data-Synthetic%20Only-green.svg)](#disclaimer--integrity-notice)
-[![Acceptance Tests: 10/10 PASS](https://img.shields.io/badge/Acceptance%20Tests-10%2F10%20PASS-brightgreen.svg)](TESTING.md)
-[![Regression Suite: 203/203 PASS](https://img.shields.io/badge/Regression%20Suite-203%2F203%20PASS-success.svg)](TESTING.md)
 [![n8n: v2.46.6 Stable](https://img.shields.io/badge/n8n-v2.46.6%20Stable-orange.svg)](https://n8n.io)
 [![FastAPI: 0.162](https://img.shields.io/badge/FastAPI-0.162-teal.svg)](https://fastapi.tiangolo.com)
 [![Docker: Compose v2](https://img.shields.io/badge/Docker-Compose%20v2%20Ready-2496ED.svg)](docker-compose.yml)
@@ -24,7 +22,7 @@ This reference implementation provides an end-to-end, fault-tolerant integration
 ```mermaid
 flowchart LR
     subgraph WP["WordPress Layer (:8088)"]
-        A["WordPress Landing Page<br>[contact-form-7 id='4']"] -->|wpcf7_mail_sent| B["Custom Plugin<br>cf7-n8n-integration"]
+        A["WordPress Landing Page<br>[contact-form-7 id='4']"] -->|wpcf7_before_send_mail| B["Custom Plugin<br>cf7-n8n-integration"]
         B -->|Persistent Buffer| OB[("MariaDB Outbox Table<br>wp_cf7_n8n_outbox")]
     end
 
@@ -35,23 +33,16 @@ flowchart LR
 
     subgraph BACKEND["Storage & Sandbox Layer"]
         D -->|Valid POST /api/leads| CRM[("FastAPI Mock CRM<br>SQLite Idempotency Gate (:8000)")]
-        D -->|SMTP Relay :1025| MP["Mailpit Email Sandbox<br>Zero External Leakage (:8025)"]
+        D -->|SMTP Relay :1025| MP["Mailpit Email Sandbox<br>Local target (:8025)"]
         D -->|Validation Error 400| ERR["Granular Webhook Response"]
     end
 ```
 
-### Key Engineering Highlights:
-- **Durable Local Outbox:** Submissions are queued in a local relational table (`wp_cf7_n8n_outbox`). If downstream services are unavailable, events are buffered with status `PENDING` and retried with exponential backoff.
-- **Mutual Authenticated Webhook:** Every intake payload includes an `X-Webhook-Secret` header verified by n8n before payload processing.
-- **Idempotency & Deduplication:** Submissions carry a cryptographic UUIDv4 `submission_id`. Replays return the existing record without creating duplicate leads in the database.
-- **Zero External Leakage:** 100% of lead notifications and WordPress mail are captured in a local Mailpit sandbox (`127.0.0.1:8025` UI, `1025` SMTP).
-- **PII Masking & Safe Logging:** Log records strictly mask email addresses (`e***a@domain.com`) and phone numbers, preventing sensitive data exposure in server logs.
+The intended mail destination is Mailpit. Confirm both SMTP routes before any submission.
 
----
+## 2. Historical walkthrough
 
-## 2. Visual Walkthrough & Real Browser Evidence
-
-The entire workflow was verified end-to-end via automated browser interaction using the Chrome DevTools Protocol. Genuine screenshots from the live environment:
+These local screenshots illustrate the intended flow. They cannot establish current delivery.
 
 ### Step 1: WordPress Contact Form 7 Intake
 The user fills out the responsive lead intake form rendered on the WordPress landing page (`http://127.0.0.1:8088/`):
@@ -59,7 +50,7 @@ The user fills out the responsive lead intake form rendered on the WordPress lan
 ![WordPress Contact Form 7 Form](docs/screenshots/01_wordpress_cf7_form.png)
 
 ### Step 2: Form Submission Confirmation
-Upon form submission, Contact Form 7 confirms successful delivery (`"Thank you for your message. It has been sent."`), while the custom plugin intercepts the submission and synchronously delivers the lead to n8n:
+Contact Form 7 confirms form acceptance (`"Thank you for your message. It has been sent."`), while the custom plugin intercepts the submission and attempts delivery to n8n. The form message alone is not evidence of CRM delivery:
 
 ![Form Submission Success Notice](docs/screenshots/02_cf7_submission_success.png)
 
@@ -74,7 +65,7 @@ The FastAPI mock CRM receives the lead at `POST /api/leads`, validates it via Py
 ![Mock CRM Leads REST API Record](docs/screenshots/04_mock_crm_leads_record.png)
 
 ### Step 5: Mailpit Sandbox Lead Notification Capture
-Mailpit inspects the notification email sent by n8n via SMTP (`mailpit:1025`), confirming zero external email transmission:
+Mailpit inspects the notification email sent by n8n via SMTP (`mailpit:1025`):
 
 ![Mailpit Captured Email Notification](docs/screenshots/05_mailpit_captured_email.png)
 
@@ -99,57 +90,24 @@ Mailpit inspects the notification email sent by n8n via SMTP (`mailpit:1025`), c
 
 ## 4. Integration Architecture & Reliability Mechanisms
 
-### 1. Reliable Outbox & Retry Worker
-When a user submits Contact Form 7:
-1. The custom plugin hooks `wpcf7_mail_sent` and `wpcf7_before_send_mail`.
-2. A unique idempotency key (`cf7_<uuidv4>`) is generated.
-3. The submission payload is recorded in `wp_cf7_n8n_outbox` with status `PENDING`.
-4. An immediate HTTP POST dispatch to n8n is attempted (`timeout = 5s`).
-5. On HTTP 200/201/202, status transitions to `DELIVERED`.
-6. If n8n or the network is unreachable, status remains `PENDING` with the error captured. The scheduled cron worker (`cf7_n8n_process_outbox_cron`) retries buffered events with exponential backoff.
+The plugin saves the outbox row as `PENDING` before the first webhook attempt. A matching `COMMITTED` response with the submission ID and a positive integer CRM ID is required for `DELIVERED`. If PHP terminates during the HTTP call, the pending row remains retryable. WP-Cron retries up to five recorded attempts including the original. Timing depends on the scheduler.
 
-### 2. Idempotency & Deduplication
-To prevent duplicate leads when networks retry or users click submit multiple times:
-- The Mock CRM enforces a `UNIQUE` constraint on `submission_id`.
-- Replaying the exact same payload returns the existing CRM lead with `is_duplicate: true` and HTTP 200, creating **zero duplicate database records**.
+An already delivered submission ID short-circuits in WordPress. The SQLite unique key also protects against reprocessing the CRM record when the response to a completed delivery is lost. Notification delivery can still repeat if the recipient accepted it before the webhook acknowledgement was lost.
 
-### 3. Data Normalization Pipeline
-n8n cleanses and coerces all inbound fields:
-- Trims whitespace across all text fields.
-- Lowercases and validates email structure via regular expression (`^[^\s@]+@[^\s@]+\.[^\s@]+$`).
-- Unwraps array selections from Contact Form 7 dropdown tags (`service-required`).
-- Attaches standardized UTC ISO timestamps (`received_at`).
+## 5. V2 verification
 
----
+**Approved local reference implementation — 2026-12-26.** The independently checked runtime code at [`e47a5c8`](https://github.com/JK-OmarAI/wordpress-cf7-n8n-crm-integration-lab/commit/e47a5c8b3fb342d107b8c06bd37d4293661f21ef) passed 21 Python tests and 14 Node workflow/diagnostic fixtures. The full live integration matrix subsequently passed in a separate disposable internal-only Docker lab (runner exit code 0). The earlier local PHP harness reported 10 passing isolated cases; those were not rerun in the final round.
 
-## 5. Automated Acceptance Testing
+| Live scenario | Verified result |
+| --- | --- |
+| Normal CF7 delivery | Outbox DELIVERED, one CRM row, one matching Mailpit notice |
+| n8n outage and recovery | Outbox PENDING while unavailable, then DELIVERED after targeted retry |
+| Same-ID replay | Original CRM row and Mailpit message ID retained; no extra notice |
+| SMTP failure and recovery | Original inbox retained; PENDING during failure; same CRM row DELIVERED after recovery with one matching notice |
 
-A dedicated test suite validates all 10 architectural invariants:
+Routing and SMTP checks were completed before sending synthetic data. An expected n8n SMTP-node error was captured during fault injection and recovery was proven. Earlier failed or blocked runs are kept as historical evidence; the original lab was not modified.
 
-```bash
-python -m unittest tests/test_portfolio_024.py
-```
-
-### Verified Test Suite Output:
-```text
-Ran 10 tests in 8.700s
-
-OK
-[TEST 1 PASS] Valid WordPress form submission created exactly one CRM lead.
-[TEST 2 PASS] Replaying same submission ID returned existing record with 0 new DB insertions.
-[TEST 3 PASS] Invalid email formats safely rejected; no CRM leads inserted.
-[TEST 4 PASS] Downstream outage correctly trapped; lead preserved in outbox with PENDING status.
-[TEST 5 PASS] Event successfully buffered in durable WordPress outbox during n8n outage.
-[TEST 6 PASS] Restored service successfully received pending outbox event exactly once.
-[TEST 7 PASS] Verified notification in Mailpit local sandbox API.
-[TEST 8 PASS] Database persistence verified across simulated container/process restarts.
-[TEST 9 PASS] PII masking verified: emails masked, secrets excluded from logging.
-[TEST 10 PASS] Clean environment initialization & teardown verified.
-```
-
-In addition, the parent First Dollar OS regression test suite confirmed **203/203 tests passing (100%)** with zero regressions.
-
----
+See [verification commands, baseline and limits](TESTING.md), [PR #1 with the recorded live evidence](https://github.com/JK-OmarAI/wordpress-cf7-n8n-crm-integration-lab/pull/1), and the [historical evidence summary](docs/screenshots/17_plan_x_crm_v2_evidence.png).
 
 ## 6. Limitations & Operational Boundaries
 
@@ -157,44 +115,15 @@ To maintain technical accuracy and integrity, this reference implementation has 
 
 1. **Synthetic Data Only:** All demonstration leads (e.g., `Elena Rostova`, `TechCorp Solutions Ltd`) are purely synthetic test records.
 2. **Local Mock CRM:** The CRM service is an independent FastAPI + SQLite microservice. It is not connected to commercial SaaS CRMs (such as Salesforce, HubSpot, or Zoho).
-3. **Sandbox Email Only:** Transactional emails are routed exclusively to Mailpit on localhost. No external SMTP relay or public email delivery is configured.
+3. **Sandbox email only.** Confirm the active n8n SMTP destination before testing.
 4. **Local Reference Architecture:** This project was developed as a standalone engineering reference to evaluate integration patterns; it does not represent paid client deliverables or commercial client deployments.
+5. **Delivery bounds:** The live matrix established targeted retry and sequential replay behavior, not automatic scheduler timing, concurrent handoff behavior, or exactly-once email under lost acknowledgements.
 
 ---
 
 ## 7. Local Setup & Quick Start Guide
 
-### Prerequisites
-- Docker Desktop with WSL2 backend (Windows) or Docker Engine (Linux / macOS)
-- Python 3.11+
-- Git
-
-### Launch with Docker Compose
-```bash
-# 1. Clone the repository
-git clone https://github.com/Jk-7bod7/wordpress-cf7-n8n-crm-integration-lab.git
-cd wordpress-cf7-n8n-crm-integration-lab
-
-# 2. Configure environment (WP_PORT=8088 isolates against local port conflicts)
-cp .env.example .env
-
-# 3. Launch the container stack
-docker compose up -d --build
-
-# 4. Initialize WordPress & Contact Form 7
-python scripts/setup_wordpress_cf7.py
-```
-
-### Local Service URLs
-| Service | URL | Default Credentials |
-| :--- | :--- | :--- |
-| **WordPress Front Page** | [http://127.0.0.1:8088](http://127.0.0.1:8088) | Public form |
-| **WordPress Admin** | [http://127.0.0.1:8088/wp-admin](http://127.0.0.1:8088/wp-admin) | `admin` / `adminpassword123!` |
-| **n8n Automation Console** | [http://127.0.0.1:5678](http://127.0.0.1:5678) | Local instance |
-| **Mock CRM Swagger Docs** | [http://127.0.0.1:8000/docs](http://127.0.0.1:8000/docs) | Open API |
-| **Mailpit Email UI** | [http://127.0.0.1:8025](http://127.0.0.1:8025) | Web UI |
-
----
+[Local setup and ports](SETUP.md) · [Repository](https://github.com/JK-OmarAI/wordpress-cf7-n8n-crm-integration-lab)
 
 ## 8. Repository Structure
 
@@ -234,7 +163,11 @@ python scripts/setup_wordpress_cf7.py
 │   ├── requirements.txt        # CRM Python dependencies
 │   └── Dockerfile              # CRM container image definition
 └── tests/
-    └── test_portfolio_024.py   # 10-test automated acceptance suite
+    ├── test_unit.py
+    ├── test_portfolio_024.py   # Offline integration
+    ├── test_n8n_workflow.cjs   # Offline workflow and diagnostic fixtures
+    ├── n8n_diagnostics.cjs     # Bounded sanitized execution metadata
+    └── e2e_cf7.py              # Explicit local Docker test
 ```
 
 ---
