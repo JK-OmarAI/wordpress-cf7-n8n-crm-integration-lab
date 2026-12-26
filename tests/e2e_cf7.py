@@ -144,7 +144,8 @@ def submit(name, expected_status="mail_sent"):
                    for k, v in fields.items()) + f"--{boundary}--\r\n"
     path = f"/?rest_route=/contact-form-7/v1/contact-forms/{form_id}/feedback&doing_wp_cron=1"
     result = json.loads(request(8088, path, body.encode(),
-                               {"Content-Type": "multipart/form-data; boundary=" + boundary}))
+                               {"Content-Type": "multipart/form-data; boundary=" + boundary,
+                                "User-Agent": "BLACKWALL-CRM-Lab-E2E/1.0"}))
     check(result["status"] == expected_status, "Unexpected CF7 status: " + result["status"])
 
 
