@@ -20,7 +20,7 @@
     },
     {
       "parameters": {
-        "jsCode": "\nconst headers = $input.first().json.headers || {};\nconst body = $input.first().json.body || {};\n\n// 1. Authenticate Webhook Secret\nconst expectedSecret = \"cf7_lab_secret_token_12345\";\nconst providedSecret = headers['x-webhook-secret'] || headers['X-Webhook-Secret'];\n\nif (!providedSecret || providedSecret !== expectedSecret) {\n    return [{\n        json: {\n            auth_ok: false,\n            status_code: 401,\n            error: \"Unauthorized: Invalid or missing X-Webhook-Secret header\"\n        }\n    }];\n}\n\n// 2. Validate Schema & Required Fields\nconst required = ['submission_id', 'full_name', 'email', 'service_required', 'message'];\nconst missing = [];\nfor (const field of required) {\n    if (!body[field] || String(body[field]).trim() === '') {\n        missing.push(field);\n    }\n}\n\nif (missing.length > 0) {\n    return [{\n        json: {\n            auth_ok: true,\n            valid_schema: false,\n            status_code: 400,\n            error: `Bad Request: Missing required field(s): ${missing.join(', ')}`\n        }\n    }];\n}\n\n// 3. Email Format Validation\nconst emailStr = String(body.email).trim().toLowerCase();\nconst emailRegex = /^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$/;\nif (!emailRegex.test(emailStr)) {\n    return [{\n        json: {\n            auth_ok: true,\n            valid_schema: false,\n            status_code: 400,\n            error: \"Bad Request: Invalid email format\"\n        }\n    }];\n}\n\n// 4. Data Normalization\nconst normalized = {\n    submission_id: String(body.submission_id).trim(),\n    full_name: String(body.full_name).trim(),\n    email: emailStr,\n    phone: body.phone ? String(body.phone).trim() : null,\n    company: body.company ? String(body.company).trim() : null,\n    service_required: String(body.service_required).trim(),\n    message: String(body.message).trim(),\n    source_form_id: body.source_form_id || null,\n    received_at: new Date().toISOString()\n};\n\nreturn [{\n    json: {\n        auth_ok: true,\n        valid_schema: true,\n        status_code: 200,\n        lead: normalized\n    }\n}];\n"
+        "jsCode": "\nconst headers = $input.first().json.headers || {};\nconst body = $input.first().json.body || {};\n\n// 1. Authenticate Webhook Secret\nlet expectedSecret;\ntry {\n    expectedSecret = $env.WEBHOOK_SECRET;\n} catch (_) {\n    expectedSecret = undefined;\n}\n// Fail closed if the configured secret is absent or inaccessible. Never echo it.\nif (typeof expectedSecret !== 'string' || expectedSecret.length === 0) {\n    return [{ json: { auth_ok: false, valid_schema: false, status_code: 503, error: \"Webhook authentication is not configured\" } }];\n}\nconst providedSecret = headers['x-webhook-secret'] || headers['X-Webhook-Secret'];\n\nif (!providedSecret || providedSecret !== expectedSecret) {\n    return [{\n        json: {\n            auth_ok: false,\n            valid_schema: false,\n            status_code: 401,\n            error: \"Unauthorized: Invalid or missing X-Webhook-Secret header\"\n        }\n    }];\n}\n\n// 2. Validate Schema & Required Fields\nconst required = ['submission_id', 'full_name', 'email', 'service_required', 'message'];\nconst missing = [];\nfor (const field of required) {\n    if (!body[field] || String(body[field]).trim() === '') {\n        missing.push(field);\n    }\n}\n\nif (missing.length > 0) {\n    return [{\n        json: {\n            auth_ok: true,\n            valid_schema: false,\n            status_code: 400,\n            error: `Bad Request: Missing required field(s): ${missing.join(', ')}`\n        }\n    }];\n}\n\n// 3. Email Format Validation\nconst emailStr = String(body.email).trim().toLowerCase();\nconst emailRegex = /^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$/;\nif (!emailRegex.test(emailStr)) {\n    return [{\n        json: {\n            auth_ok: true,\n            valid_schema: false,\n            status_code: 400,\n            error: \"Bad Request: Invalid email format\"\n        }\n    }];\n}\n\n// 4. Data Normalization\nconst normalized = {\n    submission_id: String(body.submission_id).trim(),\n    full_name: String(body.full_name).trim(),\n    email: emailStr,\n    phone: body.phone ? String(body.phone).trim() : null,\n    company: body.company ? String(body.company).trim() : null,\n    service_required: String(body.service_required).trim(),\n    message: String(body.message).trim(),\n    source_form_id: body.source_form_id || null,\n    received_at: new Date().toISOString()\n};\n\nreturn [{\n    json: {\n        auth_ok: true,\n        valid_schema: true,\n        status_code: 200,\n        lead: normalized\n    }\n}];\n"
       },
       "id": "node-auth-validation",
       "name": "Auth & Schema Validation",
@@ -34,17 +34,27 @@
     {
       "parameters": {
         "conditions": {
-          "boolean": [
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 1
+          },
+          "conditions": [
             {
-              "value1": "={{ $json.auth_ok }}",
-              "value2": true
-            },
-            {
-              "value1": "={{ $json.valid_schema }}",
-              "value2": true
+              "id": "d4b97bf5-38b9-4d15-92c9-448da0e2d321",
+              "leftValue": "={{ $json.auth_ok === true && $json.valid_schema === true }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
             }
-          ]
-        }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
       },
       "id": "node-if-valid",
       "name": "Validation Passed?",
@@ -83,7 +93,7 @@
           "timeout": 5000,
           "response": {
             "response": {
-              "neverError": true
+              "neverError": false
             }
           }
         }
@@ -102,7 +112,11 @@
         "fromEmail": "notifications@cf7-lab.local",
         "toEmail": "leads@internal.local",
         "subject": "=New Lead Captured: {{ $('Auth & Schema Validation').first().json.lead.full_name }}",
-        "text": "=A new lead was successfully ingested via Contact Form 7.\\n\\nName: {{ $('Auth & Schema Validation').first().json.lead.full_name }}\\nEmail: {{ $('Auth & Schema Validation').first().json.lead.email }}\\nCompany: {{ $('Auth & Schema Validation').first().json.lead.company || 'N/A' }}\\nService: {{ $('Auth & Schema Validation').first().json.lead.service_required }}\\nSubmission ID: {{ $('Auth & Schema Validation').first().json.lead.submission_id }}\\n\\nCRM ID: {{ $json.id }}\\nDuplicate Detected: {{ $json.is_duplicate ? 'YES' : 'NO' }}"
+        "text": "=A new lead was successfully ingested via Contact Form 7.\n\nName: {{ $('Auth & Schema Validation').first().json.lead.full_name }}\nEmail: {{ $('Auth & Schema Validation').first().json.lead.email }}\nCompany: {{ $('Auth & Schema Validation').first().json.lead.company || 'N/A' }}\nService: {{ $('Auth & Schema Validation').first().json.lead.service_required }}\nSubmission ID: {{ $('Auth & Schema Validation').first().json.lead.submission_id }}\n\nCRM ID: {{ $json.id }}\nDuplicate Detected: {{ $json.is_duplicate ? 'YES' : 'NO' }}",
+        "emailFormat": "text",
+        "options": {
+          "appendAttribution": false
+        }
       },
       "id": "node-email-notification",
       "name": "Send Mailpit Notification",

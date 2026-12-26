@@ -7,6 +7,7 @@ Run from the repository root with Python 3.11+. No package installation is requi
 | Unit | `python -B -m unittest discover -s tests -p test_unit.py -v` | Negative evidence checks and masking, no I/O to services |
 | Integration | `python -B -m unittest discover -s tests -p test_portfolio_024.py -v` | Python outbox model and real temporary SQLite files, mocked HTTP |
 | Both offline layers | `python -B -m unittest discover -s tests -v` | Does not discover the live runner |
+| Workflow and diagnostics fixtures | `node --test tests/test_n8n_workflow.cjs` | Node 22.13+ with built-in SQLite; synthetic credentials, workflow configuration, and temporary SQLite metadata only |
 | PHP runtime | `php tests/cf7_php_outbox.php` | Actual plugin with synthetic WordPress database and HTTP boundaries |
 
 The PHP cases need PHP 8.2 or the cached WordPress image. From PowerShell at the repository root, run this from an available local Docker engine. It uses a read-only bind and a network-free disposable container.
@@ -22,10 +23,10 @@ Use only the existing lab described in [SETUP.md](SETUP.md). Reserve it for the 
 Use a disposable or reserved lab whose Mailpit container is backed by the dedicated persistent volume. After confirming local routes and permission to interrupt both lab services, run
 
 ```sh
-python -B tests/e2e_cf7.py --confirmed-local-routing --allow-lab-n8n-restart --allow-lab-mailpit-restart
+python -B tests/e2e_cf7.py --confirmed-local-routing --allow-lab-n8n-restart --allow-lab-mailpit-restart --diagnostic-file /path/outside/disposable-lab/crm-e2e-diagnostics.jsonl
 ```
 
-Without all three flags the runner exits before connecting. The first flag records operator confirmation for this invocation. The runner checks local Docker ownership, port mappings, Mailpit persistence, WordPress webhook, service readiness, and that exactly one n8n workflow is active with the reviewed CF7 graph and validator. The effective SMTP host and port remain a separate prerequisite.
+Without all three flags the runner exits before connecting. The first flag records operator confirmation for this invocation. The runner checks local Docker ownership, port mappings, Mailpit persistence, WordPress webhook, service readiness, and that exactly one n8n workflow is active with the reviewed CF7 graph and validator. The effective SMTP host and port remain a separate prerequisite. Use a new diagnostic file path in an existing reports directory outside the disposable lab. On failure the runner also prints a DIAGNOSTIC JSON line containing the stage, synthetic marker, bounded execution IDs, status, allowlisted node name, error class and a classified error summary. It reads only selected execution metadata after preflight and never emits raw payloads, credentials, headers or raw error text. Unknown errors are labeled UNCLASSIFIED, rather than exposing arbitrary details.
 
 1. Read the rendered CF7 hidden fields and submit multipart data to the real WordPress REST feedback handler. Require CF7 acceptance, a delivered outbox row, one matching CRM row and a Mailpit notification containing the same submission and CRM IDs. WordPress mail alone cannot satisfy this check.
 2. Stop only cf7_lab_n8n. Submit a second synthetic marker. Require PENDING, no matching CRM row and no n8n notification. Restore n8n in a finally block and wait for readiness.
@@ -51,3 +52,10 @@ The prior SMTP fallback could report PASS after a simulated connection refusal. 
 - The expanded offline suite passed 17 tests. Ten isolated PHP cases passed, including failure to persist, interruption after persistence, and delivered replay.
 - A clean WordPress and MariaDB pair on a disposable network with no external route seeded the same form twice. The form rendered with the selected theme. A real MariaDB query confirmed `PENDING` before the HTTP stub was called.
 - Disposable Mailpit rejected connections while stopped and retained the original message ID after restart. This checked the restart mechanism independently of CF7 and n8n. The combined live E2E scenario is still **BLOCKED** in the original lab.
+
+
+## Independent workflow and diagnostic follow-up
+
+The isolated live retest at `b6b490791c06783af7fcaa1b7809f8f1c1755907` reached n8n but failed before DELIVERED. The exact failed node was not preserved. Static inspection and a synthetic JavaScript fixture confirmed the checked-in validator rejected a correctly configured non-default secret. The IF v2 node also used legacy condition parameters, the CRM HTTP node suppressed non-success responses, and the SMTP text contained escaped rather than actual newlines. These have been corrected in the review branch. The publish gate now compares the exact node parameters and type versions; existing labs must use the latest reviewed workflow.
+
+Independent offline verification: 21 Python tests and 14 Node tests passed. The Node fixtures cover valid, missing, wrong and inaccessible credentials; strict IF routing; HTTP failure behavior; exact email line formatting; diagnostic redaction, read-only SQLite metadata and published-workflow parameter drift. The unconfirmed live CLI exits 2 before opening service connections. No new live E2E or PHP runtime validation was performed in this environment. The last live result remains **FAIL** and V2 approval remains pending.

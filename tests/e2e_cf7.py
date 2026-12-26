@@ -27,7 +27,11 @@ if (active.length !== 1 || !active[0].nodes || !active[0].connections) {
 }
 const nodes = JSON.parse(active[0].nodes);
 const reference = JSON.parse(fs.readFileSync(process.argv[2], 'utf8'));
-const shape = list => list.map(n => [n.name, n.type, !!n.disabled]).sort();
+const stable = value => Array.isArray(value) ? value.map(stable)
+    : value && typeof value === 'object' ? Object.fromEntries(Object.keys(value).sort().map(k => [k, stable(value[k])]))
+    : value;
+const shape = list => list.map(n => [n.name, n.type, n.typeVersion, !!n.disabled, stable(n.parameters || {})])
+    .sort(([a], [b]) => a.localeCompare(b));
 const edges = connections => Object.entries(connections).sort(([a], [b]) => a.localeCompare(b));
 const sameShape = JSON.stringify(shape(nodes)) === JSON.stringify(shape(reference.nodes));
 const sameGraph = JSON.stringify(edges(JSON.parse(active[0].connections))) ===
@@ -236,12 +240,44 @@ def smtp_failure(name, previous_name, previous_mail):
     check(verify(name, sid)[0] == committed_id, "SMTP recovery changed the CRM ID")
 
 
-def run():
+def capture_diagnostic(state, error, output=None):
+    # Capture only allowlisted metadata; never print raw n8n execution data.
+    report = {"stage": state["stage"], "marker": state.get("marker"),
+              "runner_error": type(error).__name__, "executions": []}
+    if state.get("preflight_passed"):
+        try:
+            script = (ROOT / "tests" / "n8n_diagnostics.cjs").read_text(encoding="utf-8")
+            script += "\nprocess.stdout.write(JSON.stringify(module.exports.snapshot(process.argv[1], Number(process.argv[2]))));"
+            report["executions"] = json.loads(docker(
+                "exec", N8N, "node", "-e", script,
+                "/home/node/.n8n/database.sqlite", str(state["after_execution"])))
+        except Exception:
+            report["diagnostic_status"] = "UNAVAILABLE: execution metadata could not be collected"
+    else:
+        report["diagnostic_status"] = "PRECHECK_FAILED: no n8n database read"
+    line = json.dumps(report, ensure_ascii=True)
+    print("DIAGNOSTIC " + line, flush=True)
+    if output is not None:
+        output.write(line + "\n")
+        output.flush()
+
+
+def run(state=None):
+    if state is not None:
+        state["stage"] = "preflight"
     preflight()
+    if state is not None:
+        before = latest_webhook_execution()
+        state["after_execution"] = int(before["id"]) if before else 0
+        state["preflight_passed"] = True
     normal, outage, smtp = ["PlanX" + uuid.uuid4().hex[:20] for _ in range(3)]
     print("Synthetic markers:", normal, outage, smtp, flush=True)
+    if state is not None:
+        state.update(stage="normal_submission", marker=normal)
     submit(normal)
     verify(normal, event(normal, "DELIVERED"))
+    if state is not None:
+        state.update(stage="n8n_outage", marker=outage)
     try:
         docker("stop", "-t", "8", N8N)
         check(docker("inspect", "-f", "{{.State.Running}}", N8N) == "false", "Outage not proven")
@@ -251,14 +287,20 @@ def run():
     finally:
         docker("start", N8N)
         wait_ready()
+    if state is not None:
+        state.update(stage="n8n_recovery", marker=outage)
     preflight()
     retry(outage, sid)
     first = verify(outage, sid)
+    if state is not None:
+        state.update(stage="duplicate_replay", marker=outage)
     # Replay the stored synthetic payload through the plugin, never write CRM rows directly.
     wp(f"""$p=$wpdb->get_var($wpdb->prepare("SELECT payload FROM wp_cf7_n8n_outbox WHERE submission_id=%s","{sid}"));
     if (!CF7_N8N_Integration::get_instance()->dispatch_or_enqueue(json_decode($p,true))) exit(1);""")
     check(event(outage, "DELIVERED") == sid, "Replay changed key")
     check(verify(outage, sid) == first, "Replay changed the CRM row or sent another notification")
+    if state is not None:
+        state.update(stage="smtp_failure_recovery", marker=smtp)
     smtp_failure(smtp, outage, first[1])
     print("PASS: CF7, duplicate replay, n8n outage/recovery and SMTP failure/recovery")
 
@@ -268,8 +310,18 @@ if __name__ == "__main__":
     parser.add_argument("--confirmed-local-routing", action="store_true")
     parser.add_argument("--allow-lab-n8n-restart", action="store_true")
     parser.add_argument("--allow-lab-mailpit-restart", action="store_true")
+    parser.add_argument("--diagnostic-file", type=Path, help="New JSONL file outside the disposable lab for sanitized failure metadata")
     flags = parser.parse_args()
     if not (flags.confirmed_local_routing and flags.allow_lab_n8n_restart
             and flags.allow_lab_mailpit_restart):
         parser.error("BLOCKED: verify local routes and authorize both lab service interruptions")
-    run()
+    state = {"stage": "preflight", "preflight_passed": False, "after_execution": 0}
+    output = flags.diagnostic_file.open("x", encoding="utf-8") if flags.diagnostic_file else None
+    try:
+        run(state)
+    except Exception as error:
+        capture_diagnostic(state, error, output)
+        raise
+    finally:
+        if output is not None:
+            output.close()

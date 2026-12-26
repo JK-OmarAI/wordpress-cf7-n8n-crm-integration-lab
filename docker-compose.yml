@@ -12,7 +12,7 @@ services:
       WORDPRESS_DB_USER: ${DB_USER:-wp_user}
       WORDPRESS_DB_PASSWORD: ${DB_PASSWORD:-wp_secure_pass_2026}
       WORDPRESS_TABLE_PREFIX: wp_
-      CF7_LAB_WEBHOOK_SECRET: ${WEBHOOK_SECRET:-}
+      CF7_LAB_WEBHOOK_SECRET: "${WEBHOOK_SECRET:?Set WEBHOOK_SECRET in .env}"
     volumes:
       - wp_data:/var/www/html
       - ./wordpress/plugins/cf7-n8n-integration:/var/www/html/wp-content/plugins/cf7-n8n-integration:ro
@@ -56,7 +56,7 @@ services:
       - N8N_PROTOCOL=http
       - WEBHOOK_URL=http://n8n:5678/
       - CRM_API_URL=http://mock-crm:8000
-      - WEBHOOK_SECRET=${WEBHOOK_SECRET:-cf7_lab_secret_token_12345}
+      - "WEBHOOK_SECRET=${WEBHOOK_SECRET:?Set WEBHOOK_SECRET in .env}"
       - N8N_ENCRYPTION_KEY=${N8N_ENCRYPTION_KEY:-n8n_lab_encryption_key_2026}
       - N8N_BLOCK_ENV_ACCESS_IN_NODE=false
       - GENERIC_TIMEZONE=UTC

@@ -14,6 +14,32 @@ from crm.database import mask_email
 
 
 class EvidenceTests(unittest.TestCase):
+    def test_diagnostic_after_preflight_writes_sanitized_report(self):
+        from io import StringIO
+        import json
+        output = StringIO()
+        state = {"stage": "normal_submission", "marker": "PlanX" + "a" * 20,
+                 "preflight_passed": True, "after_execution": 3}
+        fixture = [{"execution_id": "4", "status": "error", "node": "Validation Passed?",
+                    "error_summary": "FILTER_ERROR: condition configuration or type mismatch"}]
+        with patch.object(live, "docker", return_value=json.dumps(fixture)) as docker, patch("builtins.print"):
+            live.capture_diagnostic(state, RuntimeError("never-record-this-detail"), output)
+        report = json.loads(output.getvalue())
+        self.assertEqual(report["executions"], fixture)
+        self.assertEqual(report["stage"], "normal_submission")
+        self.assertEqual(docker.call_args.args[-1], "3")
+        self.assertNotIn("never-record-this-detail", output.getvalue())
+
+    def test_diagnostic_failed_preflight_never_queries_docker(self):
+        from io import StringIO
+        import json
+        output = StringIO()
+        with patch.object(live, "docker") as docker, patch("builtins.print"):
+            live.capture_diagnostic({"stage": "preflight", "preflight_passed": False},
+                                    AssertionError("sanitized"), output)
+        docker.assert_not_called()
+        self.assertIn("PRECHECK_FAILED", json.loads(output.getvalue())["diagnostic_status"])
+
     def test_cf7_submission_identifies_test_client(self):
         html = '<input name="_wpcf7" value="4"><input name="_wpcf7_unit_tag" value="wpcf7-f4-o1">'
         with patch.object(live, "request", side_effect=[html, '{"status":"mail_sent"}']) as request:

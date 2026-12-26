@@ -96,7 +96,7 @@ An already delivered submission ID short-circuits in WordPress. The SQLite uniqu
 
 ## 5. Test evidence
 
-**CRM V2 review status: live E2E blocked.** The local verification passed 9 Python unit tests, 5 SQLite integration tests, and 7 isolated cases that execute the PHP plugin. The cases cover reuse of a CRM record on replay, exact acknowledgement matching, and retry after a simulated connection or SMTP failure.
+**CRM V2 review status: live E2E failed; release approval pending.** Independent offline verification passed 21 Python tests and 14 Node workflow/diagnostic fixtures; the prior local PHP verification reported 10 isolated cases. These are not a substitute for the complete live integration matrix. The latest changes reconcile runtime webhook authentication, IF v2 conditions and mail formatting, and preserve sanitized execution diagnostics.
 
 Read-only inspection found an extra active n8n workflow and a published CF7 validator that differs from the repository. The effective SMTP destination remains unverified. The previous acceptance runner could return PASS after an SMTP connection refusal. This round also corrected an evidence check that accepted `CRM ID: 1.5` for CRM record `1`.
 
