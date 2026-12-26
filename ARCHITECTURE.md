@@ -28,12 +28,12 @@ sequenceDiagram
 
     Visitor->>WP: Submits Contact Form 7
     WP->>Outbox: Intercept submission & generate submission_id
-    Note over Outbox: Enqueue as PENDING (At-Least-Once Delivery)
+    Note over Outbox: Save the outcome after dispatch
 
     WP->>n8n: POST /webhook/cf7-intake (Headers: X-Webhook-Secret, X-Submission-ID)
     alt n8n Unreachable or Timeout
-        WP-->>Visitor: Display immediate confirmation (Form accepted)
-        Note over Outbox: Outbox worker retries with exponential backoff
+        WP->>Outbox: Save PENDING for retry
+        Note over Outbox: Outbox worker retries on scheduled WP-Cron runs
     else n8n Responds
         n8n->>n8n: 1. Verify X-Webhook-Secret (Reject 401 if invalid)
         n8n->>n8n: 2. Validate Schema & Email format (Reject 400 if invalid)
@@ -64,8 +64,9 @@ The custom WordPress plugin implements an outbox queue state machine:
 
 ```mermaid
 stateDiagram-v2
-    [*] --> PENDING: Form Submitted (Intercepted)
-    PENDING --> DELIVERED: Webhook Returns HTTP 200/201
+    [*] --> PENDING: Dispatch failed or acknowledgement invalid
+    [*] --> DELIVERED: Matching COMMITTED acknowledgement
+    PENDING --> DELIVERED: Matching COMMITTED acknowledgement
     PENDING --> PENDING: Network Timeout / HTTP 5xx (Retry < 5)
     PENDING --> FAILED: Exhausted Retries (Retry >= 5)
     FAILED --> [*]: Dead-Letter Audit Required
@@ -114,7 +115,7 @@ CREATE INDEX idx_leads_email ON leads(email);
 
 ## 5. Security & Isolation Architecture
 
-1. **Network Boundary:** All container ports (`8080`, `5678`, `8000`, `8025`, `1025`) are bound exclusively to loopback interface `127.0.0.1`. No public Cloudflare tunnels or external reverse proxies are attached.
+1. **Network Boundary:** All container ports (`8088`, `5678`, `8000`, `8025`, `1025`) are bound exclusively to loopback interface `127.0.0.1`. No public Cloudflare tunnels or external reverse proxies are attached.
 2. **Mutual Secret Authentication:** Webhooks require an explicit `X-Webhook-Secret` header matching the pre-shared token.
 3. **PII Masking:** Console logs mask email user identifiers (`j***@example.com`) and phone numbers to prevent log aggregation leaks.
 4. **Local Email Sandbox:** Mailpit intercepts all outbound email notifications internally; zero SMTP traffic escapes to external MX records.

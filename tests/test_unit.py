@@ -1,0 +1,70 @@
+"""No sockets, Docker processes, service writes or real messages."""
+import unittest
+from unittest.mock import patch
+
+import sys
+from pathlib import Path
+
+for location in (Path(__file__).resolve().parent, Path(__file__).resolve().parents[1]):
+    if str(location) not in sys.path:
+        sys.path.insert(0, str(location))
+
+import e2e_cf7 as live
+from crm.database import mask_email
+
+
+class EvidenceTests(unittest.TestCase):
+    def test_mask(self):
+        self.assertEqual(mask_email("fixture@example.invalid"), "f***@example.invalid")
+
+    def test_mail_offline_fails(self):
+        with patch.object(live, "request", side_effect=ConnectionRefusedError):
+            with self.assertRaises(ConnectionRefusedError):
+                live.notifications("PlanX")
+
+    def test_mail_missing_fails(self):
+        with patch.object(live, "leads", return_value=[[1, "key", "name"]]), \
+             patch.object(live, "notifications", return_value=[]), patch.object(live.time, "sleep"):
+            with self.assertRaisesRegex(AssertionError, "Missing"):
+                live.verify("name", "key")
+
+    def test_unrelated_mail_fails(self):
+        with patch.object(live, "leads", return_value=[[1, "key", "name"]]), \
+             patch.object(live, "notifications", return_value=["mail"]), \
+             patch.object(live, "request", return_value='{"Text":"CRM ID: 10 unrelated"}'):
+            with self.assertRaisesRegex(AssertionError, "match"):
+                live.verify("name", "key")
+
+    def test_duplicate_rows_fail(self):
+        with patch.object(live, "leads", return_value=[[1, "key", "name"], [2, "key", "name"]]):
+            with self.assertRaisesRegex(AssertionError, "count"):
+                live.verify("name", "key")
+
+    def test_outage_failure_still_restores(self):
+        with patch("builtins.print"), patch.object(live, "preflight"), patch.object(live, "submit", side_effect=[None, OSError]), \
+             patch.object(live, "event"), patch.object(live, "verify"), \
+             patch.object(live, "docker", return_value="false") as cli, patch.object(live, "wait_ready"):
+            with self.assertRaises(OSError):
+                live.run()
+            cli.assert_called_with("start", live.N8N)
+
+    def test_wrong_crm_id_prefix_fails(self):
+        with patch.object(live, "leads", return_value=[[1, "key", "name"]]), \
+             patch.object(live, "notifications", return_value=["mail"]), \
+             patch.object(live, "request", return_value='{"Text":"Submission ID: key\\nCRM ID: 10"}'):
+            with self.assertRaisesRegex(AssertionError, "match"):
+                live.verify("name", "key")
+
+    def test_notification_ids_must_match_entire_lines(self):
+        with patch.object(live, "leads", return_value=[[1, "key", "name"]]), \
+             patch.object(live, "notifications", return_value=["mail"]), \
+             patch.object(live, "request", return_value='{"Text":"Submission ID: key\\nCRM ID: 1.5"}'):
+            with self.assertRaisesRegex(AssertionError, "match"):
+                live.verify("name", "key")
+
+    def test_notification_with_exact_ids_passes(self):
+        with patch.object(live, "leads", return_value=[[1, "key", "name"]]), \
+             patch.object(live, "notifications", return_value=["mail"]), \
+             patch.object(live, "request", return_value='{"Text":"Submission ID: key\\r\\nCRM ID: 1"}'), \
+             patch("builtins.print"):
+            self.assertEqual(live.verify("name", "key"), (1, ["mail"]))

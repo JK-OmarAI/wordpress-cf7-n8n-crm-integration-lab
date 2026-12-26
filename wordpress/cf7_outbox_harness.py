@@ -1,6 +1,6 @@
 """
 WordPress CF7 Integration Outbox & Client Test Harness for PORTFOLIO-024.
-Mirrors the exact PHP plugin (cf7-n8n-integration.php) logic in Python for
+Models the PHP plugin (cf7-n8n-integration.php) logic in Python for
 automated integration testing and offline CI execution using only standard library.
 """
 import sqlite3
@@ -11,6 +11,15 @@ import urllib.request
 import urllib.error
 from typing import Dict, Any, Optional, List
 from datetime import datetime, timezone
+
+def require_commit(response, submission_id):
+    body = json.loads(response.read())
+    if (response.status not in (200, 201, 202) or not isinstance(body, dict)
+            or body.get("status") != "COMMITTED" or body.get("submission_id") != submission_id
+            or type(body.get("lead_id")) is not int or body["lead_id"] <= 0):
+        raise ValueError("Missing matching CRM acknowledgement")
+    return body
+
 
 class WordPressCF7OutboxHarness:
     def __init__(self, db_path: str, webhook_url: str, webhook_secret: str):
@@ -67,7 +76,7 @@ class WordPressCF7OutboxHarness:
         try:
             with urllib.request.urlopen(req, timeout=5.0) as resp:
                 status_code = resp.status
-                body = resp.read().decode("utf-8", errors="ignore")
+                body = require_commit(resp, submission_id)
                 cursor.execute("""
                     INSERT OR REPLACE INTO wp_cf7_n8n_outbox (submission_id, payload, status, retry_count, last_error, created_at, updated_at)
                     VALUES (?, ?, 'DELIVERED', 0, NULL, ?, ?)
@@ -79,7 +88,7 @@ class WordPressCF7OutboxHarness:
                     "submission_id": submission_id,
                     "status": "DELIVERED",
                     "http_code": status_code,
-                    "response": json.loads(body) if body.startswith("{") else body
+                    "response": body
                 }
         except urllib.error.HTTPError as e:
             err_msg = f"HTTP {e.code}: {e.reason}"
@@ -131,6 +140,7 @@ class WordPressCF7OutboxHarness:
             now_iso = datetime.now(timezone.utc).isoformat()
             try:
                 with urllib.request.urlopen(req, timeout=5.0) as resp:
+                    require_commit(resp, item["submission_id"])
                     cursor.execute("UPDATE wp_cf7_n8n_outbox SET status = 'DELIVERED', updated_at = ? WHERE id = ?", (now_iso, item["id"]))
                     results.append({"id": item["id"], "submission_id": item["submission_id"], "status": "DELIVERED"})
             except urllib.error.HTTPError as e:

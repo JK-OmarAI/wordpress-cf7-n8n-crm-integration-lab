@@ -2,7 +2,7 @@
 /**
  * Plugin Name: Contact Form 7 to n8n Reliable Intake & Outbox
  * Plugin URI:  https://github.com/om192/portfolio-024-wordpress-cf7-n8n-lab
- * Description: Robust, authenticated webhook integration from Contact Form 7 to n8n with an idempotency gate, local outbox, and exponential backoff retry worker.
+ * Description: Robust, authenticated webhook integration from Contact Form 7 to n8n with an idempotency gate, local outbox, and scheduled retry worker.
  * Version:     1.0.0
  * Author:      First Dollar OS Labs
  * Author URI:  https://github.com/om192
@@ -36,7 +36,6 @@ class CF7_N8N_Integration {
         register_deactivation_hook(__FILE__, array($this, 'deactivate'));
 
         // Contact Form 7 submission hook
-        add_action('wpcf7_mail_sent', array($this, 'handle_cf7_submission'), 10, 1);
         add_action('wpcf7_before_send_mail', array($this, 'intercept_submission_id'), 10, 3);
         add_action('wpcf7_before_send_mail', array($this, 'handle_cf7_submission'), 20, 1);
 
@@ -164,6 +163,16 @@ class CF7_N8N_Integration {
     /**
      * Attempt immediate webhook dispatch; fallback to outbox table if failure
      */
+    private function committed($response, $submission_id) {
+        if (is_wp_error($response) || !in_array(wp_remote_retrieve_response_code($response), array(200, 201, 202), true)) {
+            return false;
+        }
+        $body = json_decode(wp_remote_retrieve_body($response), true);
+        return ($body['status'] ?? null) === 'COMMITTED'
+            && ($body['submission_id'] ?? null) === $submission_id
+            && is_int($body['lead_id'] ?? null) && $body['lead_id'] > 0;
+    }
+
     public function dispatch_or_enqueue($payload) {
         global $wpdb;
         $webhook_url = get_option('cf7_n8n_webhook_url');
@@ -187,7 +196,7 @@ class CF7_N8N_Integration {
 
         $now = current_time('mysql', 1);
 
-        if (!is_wp_error($response) && in_array(wp_remote_retrieve_response_code($response), array(200, 201, 202))) {
+        if ($this->committed($response, $payload['submission_id'])) {
             // Success
             $wpdb->replace($this->table_name, array(
                 'submission_id' => $payload['submission_id'],
@@ -222,14 +231,18 @@ class CF7_N8N_Integration {
     /**
      * Background outbox retry processor
      */
-    public function process_outbox() {
+    public function process_outbox($only_id = null) {
         global $wpdb;
         $max_retries = 5;
 
-        $pending_items = $wpdb->get_results($wpdb->prepare(
-            "SELECT * FROM {$this->table_name} WHERE status = 'PENDING' AND retry_count < %d ORDER BY id ASC LIMIT 20",
-            $max_retries
-        ));
+        // Manual retries can target a single event without draining unrelated rows.
+        $sql = "SELECT * FROM {$this->table_name} WHERE status = 'PENDING' AND retry_count < %d";
+        $args = array($max_retries);
+        if ($only_id !== null && $only_id !== '') {
+            $sql .= " AND submission_id = %s";
+            $args[] = $only_id;
+        }
+        $pending_items = $wpdb->get_results($wpdb->prepare($sql . " ORDER BY id ASC LIMIT 20", $args));
 
         if (empty($pending_items)) {
             return;
@@ -251,12 +264,13 @@ class CF7_N8N_Integration {
                 'headers'     => $headers,
                 'body'        => wp_json_encode($payload),
                 'timeout'     => 5,
+                'redirection' => 0,
                 'blocking'    => true
             ));
 
             $now = current_time('mysql', 1);
 
-            if (!is_wp_error($response) && in_array(wp_remote_retrieve_response_code($response), array(200, 201, 202))) {
+            if ($this->committed($response, $item->submission_id)) {
                 $wpdb->update($this->table_name, array(
                     'status'      => 'DELIVERED',
                     'updated_at'  => $now

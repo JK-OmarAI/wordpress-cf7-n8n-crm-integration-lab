@@ -28,22 +28,15 @@ On Windows 11, installing Docker Desktop and enabling the WSL 2 backend requires
 ## 2. Port Binding Conflicts
 
 ### Issue:
-`Bind for 127.0.0.1:8080 failed: port is already allocated` or similar for ports `5678`, `8000`, `8025`, `1025`.
+`Bind for 127.0.0.1:8088 failed: port is already allocated` or similar for ports `5678`, `8000`, `8025`, `1025`.
 
 ### Diagnostic Command:
 ```powershell
-Get-NetTCPConnection -LocalPort 8080, 5678, 8000, 8025, 1025 -State Listen | Format-Table -AutoSize
+Get-NetTCPConnection -LocalPort 8088, 5678, 8000, 8025, 1025 -State Listen | Format-Table -AutoSize
 ```
 
 ### Resolution:
-1. Identify the process ID (`OwningProcess`) holding the port. (Note: On Windows gaming machines, **Steam** (`steamwebhelper.exe`) frequently binds to `127.0.0.1:8080` for CEF remote debugging).
-2. Either terminate the conflicting process or change the host port mapping in `.env`:
-   ```bash
-   WP_PORT=8088
-   CRM_PORT=8001
-   ```
-
----
+Leave unrelated services running. The live test requires the exact mappings in [SETUP.md](SETUP.md).
 
 ## 3. Webhook Dispatch Returns HTTP 401 Unauthorized
 

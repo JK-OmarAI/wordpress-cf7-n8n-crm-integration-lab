@@ -1,58 +1,46 @@
-# Acceptance Testing & Verification Report — WordPress Contact Form 7 → n8n CRM Integration Lab
+# Local verification
 
-**Test Suite:** `tests/test_portfolio_024.py`  
-**Execution Status:** **10 / 10 Tests PASS (100%)**  
-**Execution Runtime:** Python 3.11 with SQLite & Mailpit Sandbox  
+Run from the repository root with Python 3.11+. No package installation is required for these commands.
 
----
+| Layer | Command | Boundary |
+| --- | --- | --- |
+| Unit | `python -B -m unittest discover -s tests -p test_unit.py -v` | Negative evidence checks and masking, no I/O to services |
+| Integration | `python -B -m unittest discover -s tests -p test_portfolio_024.py -v` | Python outbox model and real temporary SQLite files, mocked HTTP |
+| Both offline layers | `python -B -m unittest discover -s tests -v` | Does not discover the live runner |
+| PHP runtime | `php tests/cf7_php_outbox.php` | Actual plugin with synthetic WordPress database and HTTP boundaries |
 
-## 1. Acceptance Matrix
+The PHP cases need PHP 8.2 or the cached WordPress image. From PowerShell at the repository root, run this from an available local Docker engine. It uses a read-only bind and a network-free disposable container.
 
-| Test ID | Test Description | Input / Trigger | Expected Outcome | Actual Outcome | Status |
-|---|---|---|---|---|:---:|
-| **TEST 1** | Submit valid WordPress form | Valid Contact Form 7 payload | Exactly one CRM lead created in SQLite | Created lead ID #1, committed | **PASS** |
-| **TEST 2** | Replay same submission ID | Duplicate payload with same `submission_id` | No duplicate record created; return existing ID | Duplicate detected, 0 new rows added | **PASS** |
-| **TEST 3** | Submit invalid email data | Malformed email addresses (`not-an-email`) | Validation error, 0 CRM leads created | Rejected at validation gate | **PASS** |
-| **TEST 4** | Downstream CRM temporary outage | Dispatch against offline CRM endpoint | Recoverable failure, status queued as `PENDING` | Trapped in outbox with retry scheduled | **PASS** |
-| **TEST 5** | n8n temporary outage | Dispatch against offline n8n endpoint | Submission buffered in durable outbox | Outbox stores payload safely | **PASS** |
-| **TEST 6** | Service restoration & replay | Service brought back online, worker runs | Pending outbox event processed once | Status transitioned to `DELIVERED` | **PASS** |
-| **TEST 7** | Local email notification | SMTP notification dispatched | Notification arrives in Mailpit sandbox | Verified in Mailpit REST API | **PASS** |
-| **TEST 8** | Database persistence across restarts | Process exit & reconnect to SQLite file | All committed records remain intact | Record read successfully | **PASS** |
-| **TEST 9** | Log inspection & PII sanitization | Inspect stdout/stderr logs | Zero passwords, tokens, or raw PII | Masked emails (`c***@domain.com`), 0 tokens | **PASS** |
-| **TEST 10** | Clean environment reproducibility | Run test in fresh isolated database | Full suite initializes and cleans up | 100% clean teardown verified | **PASS** |
-
----
-
-## 2. Raw Test Execution Output
-
-```text
-& "C:\Users\om192\Downloads\11_AI_Freelancer\.venv\python.exe" -m unittest case-studies/automation/wordpress-cf7-n8n-mock-crm-lab/tests/test_portfolio_024.py
-..........
-----------------------------------------------------------------------
-Ran 10 tests in 7.281s
-
-OK
-
-[TEST 1 PASS] Valid WordPress form submission created exactly one CRM lead.
-[TEST 2 PASS] Replaying same submission ID returned existing record with 0 new DB insertions.
-[TEST 3 PASS] Invalid email formats safely rejected; no CRM leads inserted.
-[TEST 4 PASS] Downstream outage correctly trapped; lead preserved in outbox with PENDING status.
-[TEST 5 PASS] Event successfully buffered in durable WordPress outbox during n8n outage.
-[TEST 6 PASS] Restored service successfully received pending outbox event exactly once.
-[TEST 7 PASS] Verified notification in Mailpit local sandbox API.
-[TEST 8 PASS] Database persistence verified across simulated container/process restarts.
-[TEST 9 PASS] PII masking verified: emails masked, secrets excluded from logging.
-[TEST 10 PASS] Clean environment initialization & teardown verified.
+```powershell
+docker run --rm --pull=never --network=none --mount "type=bind,source=$($PWD.Path),target=/lab,readonly" --entrypoint php wordpress:6.6-php8.2-apache /lab/tests/cf7_php_outbox.php
 ```
 
----
+## Live E2E
 
-## 3. Failure Mode & Recovery Verification
+Use only the existing lab described in [SETUP.md](SETUP.md). Reserve it for the test. Verify the active published workflow, including its code nodes, all HTTP and SMTP destinations, the effective WordPress webhook and SMTP configuration, and Mailpit relay settings. Verify the effective n8n SMTP host and port from non-secret configuration evidence or have the owner verify them. A credential label or exported workflow alone is insufficient. Stop before enabling the runner if any route remains uncertain.
 
-### Outbox Retry Logic:
-When a webhook request fails due to network partition or downstream maintenance:
-1. `wp_cf7_n8n_outbox` marks the row `status = 'PENDING'`.
-2. A scheduled cron worker (`cf7_n8n_process_outbox_cron`) scans for pending records where `retry_count < 5`.
-3. Retries use bounded exponential backoff (`1m, 2m, 4m, 8m, 16m`).
-4. Upon successful receipt (HTTP 200/201), the row updates to `status = 'DELIVERED'`.
-5. If retries exceed 5 attempts, the status transitions to `status = 'FAILED'` to prevent infinite retry loops.
+Only after confirming these routes and permission to interrupt the lab n8n container, run
+
+```sh
+python -B tests/e2e_cf7.py --confirmed-local-routing --allow-lab-n8n-restart
+```
+
+Without both flags the runner exits before connecting. The first flag records operator confirmation for this invocation. The runner checks local Docker ownership, port mappings, WordPress webhook, service readiness, and that exactly one n8n workflow is active with the reviewed CF7 graph and validator. The effective SMTP host and port remain a separate prerequisite.
+
+1. Read the rendered CF7 hidden fields and submit multipart data to the real WordPress REST feedback handler. Require CF7 acceptance, a delivered outbox row, one matching CRM row and a Mailpit notification containing the same submission and CRM IDs. WordPress mail alone cannot satisfy this check.
+2. Stop only cf7_lab_n8n. Submit a second synthetic marker. Require PENDING, no matching CRM row and no n8n notification. Restore n8n in a finally block and wait for readiness.
+3. Invoke the plugin retry worker for just that ID. Check delivery, then replay the stored event through the plugin. Require the original CRM ID, one CRM row and a new correlated notification. This tests sequential CRM deduplication. It does not prove exactly-once email, automatic cron timing, browser interaction or concurrent delivery.
+
+Use the process exit code and final PASS together. A failed or interrupted run can leave partial evidence. Check n8n state after interruption. Record printed PlanX markers, submission IDs, CRM IDs and Mailpit IDs. Normal success creates two synthetic leads, two current outbox entries, CF7 emails, three workflow notifications and execution history. Never reset storage. Only individually confirmed synthetic records are cleanup candidates with owner approval.
+
+## CRM V2 review on 2026-12-26
+
+| Check | Result |
+| --- | --- |
+| Python unit tests | 9 passed. The Mailpit evidence check now requires one complete line for each exact ID. The new fractional-ID regression failed against the prior verifier before the fix. |
+| SQLite integration | 5 passed. A simulated SMTP refusal after a real temporary SQLite commit leaves the outbox pending. A simulated recovery preserves the CRM row and ID. |
+| PHP plugin | Plugin and harness lint passed. Seven isolated runtime cases exercised dispatch and retry with matching, mismatched, or missing acknowledgement fields and a connection refusal. |
+| Published workflow gate | Offline fixture accepted the reviewed flow and rejected an extra active workflow and validator drift. Read-only inspection of the existing lab found both blockers. |
+| Live CF7, replay, outage and SMTP failure | **BLOCKED.** Two workflows were active, the published CF7 validator differed from the checked-in workflow, and the effective n8n SMTP host and port could not be verified. Zero live submissions or service fault injections. |
+
+The prior SMTP fallback could report PASS after a simulated connection refusal. The isolated tests exercise error handling with mocked transports. The live SMTP case still requires a verified local route and a bounded fault that preserves the existing Mailpit inbox. For that case, require one CRM row, a pending outbox entry, and no notification during refusal, then verify the same CRM ID and one correlated notification after targeted retry.
