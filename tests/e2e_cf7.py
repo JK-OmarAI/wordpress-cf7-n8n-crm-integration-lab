@@ -66,9 +66,9 @@ def wp(code):
                   'define("DISABLE_WP_CRON",true); require "wp-load.php"; global $wpdb; ' + code)
 
 
-def request(port, path, body=None, headers=None):
+def request(port, path, body=None, headers=None, timeout=12):
     # Loopback sockets only. No proxy, redirect following or implicit retries.
-    conn = http.client.HTTPConnection("127.0.0.1", port, timeout=12)
+    conn = http.client.HTTPConnection("127.0.0.1", port, timeout=timeout)
     try:
         conn.request("GET" if body is None else "POST", path, body, headers or {})
         response = conn.getresponse()
@@ -78,14 +78,15 @@ def request(port, path, body=None, headers=None):
         conn.close()
 
 
-def wait_ready():
-    for _ in range(30):
+def wait_ready(port=5678, path="/healthz/readiness"):
+    deadline = time.monotonic() + 30
+    while (remaining := deadline - time.monotonic()) > 0:
         try:
-            request(5678, "/healthz/readiness")
+            request(port, path, timeout=min(remaining, 3))
             return
         except (OSError, http.client.HTTPException, AssertionError):
-            time.sleep(1)
-    raise RuntimeError("n8n readiness timeout")
+            time.sleep(min(1, max(0, deadline - time.monotonic())))
+    raise RuntimeError(f"Service readiness timeout on port {port}")
 
 
 def preflight():
@@ -93,13 +94,17 @@ def preflight():
     endpoint = os.environ.get("DOCKER_HOST") or docker(
         "context", "inspect", "-f", "{{.Endpoints.docker.Host}}")
     check(endpoint.startswith(("npipe:////./pipe/", "unix:///")), "Local Docker context required")
-    for name, port in [(WP, 8088), (N8N, 5678), (CRM, 8000), (MAIL, 8025),
-                       (MAIL, 1025), ("cf7_lab_mariadb", None)]:
+    for name, ports in [(WP, (8088,)), (N8N, (5678,)), (CRM, (8000,)),
+                        (MAIL, (1025, 8025)), ("cf7_lab_mariadb", ())]:
         fmt = '{{index .Config.Labels "com.docker.compose.project.working_dir"}}'
         check(Path(docker("inspect", "-f", fmt, name)).resolve() == ROOT, "Wrong lab: " + name)
         check(docker("inspect", "-f", "{{.State.Running}}", name) == "true", name + " offline")
-        if port:
-            check(f"127.0.0.1:{port}" in docker("port", name).split(), "Unexpected binding")
+        bindings = [line.split(" -> ")[-1] for line in docker("port", name).splitlines()]
+        check(sorted(bindings) == sorted(f"127.0.0.1:{port}" for port in ports), "Unexpected binding")
+    mount_probe = '{{range .Mounts}}{{if and (eq .Destination "/data") .RW}}{{.Name}}{{end}}{{end}}'
+    check(docker("inspect", "-f", mount_probe, MAIL) == "cf7_lab_mailpit_data"
+          and json.loads(docker("inspect", "-f", "{{json .Config.Cmd}}", MAIL))
+          == ["--database", "/data/mailpit.db"], "BLOCKED: SMTP fault requires a persistent Mailpit inbox")
     check(docker("exec", N8N, "node", "-e", PUBLISHED_WORKFLOW_PROBE,
                  "/home/node/.n8n/database.sqlite", "/home/node/workflow.json") == "local",
           "Published workflow mismatch")
@@ -125,7 +130,7 @@ class Form(HTMLParser):
             self.fields[name] = data.get("value", "")
 
 
-def submit(name):
+def submit(name, expected_status="mail_sent"):
     form = Form()
     form.feed(request(8088, "/?doing_wp_cron=1"))
     fields = form.fields
@@ -140,7 +145,7 @@ def submit(name):
     path = f"/?rest_route=/contact-form-7/v1/contact-forms/{form_id}/feedback&doing_wp_cron=1"
     result = json.loads(request(8088, path, body.encode(),
                                {"Content-Type": "multipart/form-data; boundary=" + boundary}))
-    check(result["status"] == "mail_sent", "CF7 rejected submission: " + result["status"])
+    check(result["status"] == expected_status, "Unexpected CF7 status: " + result["status"])
 
 
 def event(name, expected):
@@ -164,23 +169,24 @@ print(json.dumps(db.execute("SELECT id,submission_id,full_name FROM leads WHERE 
 
 def notifications(name):
     data = json.loads(request(8025, "/api/v1/search?query=subject:" + name))
-    return [m["ID"] for m in data["messages"] if m["Subject"] == "New Lead Captured: " + name]
+    return [m["ID"] for m in (data["messages"] or []) if m["Subject"] == "New Lead Captured: " + name]
 
 
-def verify(name, sid, previous=None):
+def crm_id(name, sid):
     rows = leads(name, sid)
     check(len(rows) == 1 and rows[0][1:] == [sid, name], "CRM correlation/count failed")
-    lead_id = rows[0][0]
-    if previous:
-        check(lead_id == previous[0], "CRM ID changed on replay")
+    return rows[0][0]
+
+
+def verify(name, sid):
+    lead_id = crm_id(name, sid)
     for _ in range(10):
         ids = notifications(name)
-        if len(ids) >= (2 if previous else 1):
+        if ids:
             break
         time.sleep(0.5)
-    fresh = set(ids) - (set(previous[1]) if previous else set())
-    check(len(fresh) == 1 and len(ids) == (2 if previous else 1), "Missing or extra n8n mail")
-    mid = fresh.pop()
+    check(len(ids) == 1, "Missing or extra n8n mail")
+    mid = ids[0]
     text = json.loads(request(8025, "/api/v1/message/" + mid))["Text"]
     identifiers = [line.strip() for line in text.splitlines()
                    if line.lstrip().startswith(("Submission ID:", "CRM ID:"))]
@@ -190,10 +196,49 @@ def verify(name, sid, previous=None):
     return lead_id, ids
 
 
+def retry(name, sid):
+    wp(f'CF7_N8N_Integration::get_instance()->process_outbox("{sid}");')
+    check(event(name, "DELIVERED") == sid, "Recovery changed key")
+
+
+def latest_webhook_execution():
+    probe = """
+const db = new (require('node:sqlite').DatabaseSync)('/home/node/.n8n/database.sqlite', {readOnly:true});
+const run = db.prepare("SELECT id, status FROM execution_entity WHERE mode='webhook' ORDER BY id DESC LIMIT 1").get();
+console.log(JSON.stringify(run || null));
+"""
+    return json.loads(docker("exec", N8N, "node", "-e", probe))
+
+
+def smtp_failure(name, previous_name, previous_mail):
+    before = latest_webhook_execution()
+    try:
+        docker("stop", "-t", "8", MAIL)
+        check(docker("inspect", "-f", "{{.State.Running}}", MAIL) == "false", "SMTP outage not proven")
+        submit(name, expected_status="mail_failed")
+        sid = event(name, "PENDING")
+        committed_id = crm_id(name, sid)
+        for _ in range(10):
+            execution = latest_webhook_execution()
+            if (execution and (before is None or execution["id"] != before["id"])
+                    and execution["status"] == "error"):
+                break
+            time.sleep(0.5)
+        else:
+            raise AssertionError("n8n SMTP outage execution did not reach an error state")
+    finally:
+        docker("start", MAIL)
+        wait_ready(8025, "/api/v1/messages?limit=1")
+    check(notifications(previous_name) == previous_mail, "Existing Mailpit evidence was lost")
+    check(not notifications(name), "Unexpected notification during SMTP outage")
+    retry(name, sid)
+    check(verify(name, sid)[0] == committed_id, "SMTP recovery changed the CRM ID")
+
+
 def run():
     preflight()
-    normal, outage = ["PlanX" + uuid.uuid4().hex[:20] for _ in range(2)]
-    print("Synthetic markers:", normal, outage, flush=True)
+    normal, outage, smtp = ["PlanX" + uuid.uuid4().hex[:20] for _ in range(3)]
+    print("Synthetic markers:", normal, outage, smtp, flush=True)
     submit(normal)
     verify(normal, event(normal, "DELIVERED"))
     try:
@@ -206,22 +251,24 @@ def run():
         docker("start", N8N)
         wait_ready()
     preflight()
-    wp(f'CF7_N8N_Integration::get_instance()->process_outbox("{sid}");')
-    check(event(outage, "DELIVERED") == sid, "Recovery changed key")
+    retry(outage, sid)
     first = verify(outage, sid)
     # Replay the stored synthetic payload through the plugin, never write CRM rows directly.
     wp(f"""$p=$wpdb->get_var($wpdb->prepare("SELECT payload FROM wp_cf7_n8n_outbox WHERE submission_id=%s","{sid}"));
     if (!CF7_N8N_Integration::get_instance()->dispatch_or_enqueue(json_decode($p,true))) exit(1);""")
     check(event(outage, "DELIVERED") == sid, "Replay changed key")
-    verify(outage, sid, first)
-    print("PASS: CF7, n8n outage/recovery, one CRM row per key and correlated Mailpit notifications")
+    check(verify(outage, sid) == first, "Replay changed the CRM row or sent another notification")
+    smtp_failure(smtp, outage, first[1])
+    print("PASS: CF7, duplicate replay, n8n outage/recovery and SMTP failure/recovery")
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("--confirmed-local-routing", action="store_true")
     parser.add_argument("--allow-lab-n8n-restart", action="store_true")
+    parser.add_argument("--allow-lab-mailpit-restart", action="store_true")
     flags = parser.parse_args()
-    if not (flags.confirmed_local_routing and flags.allow_lab_n8n_restart):
-        parser.error("BLOCKED: verify published workflow and effective local SMTP routing first")
+    if not (flags.confirmed_local_routing and flags.allow_lab_n8n_restart
+            and flags.allow_lab_mailpit_restart):
+        parser.error("BLOCKED: verify local routes and authorize both lab service interruptions")
     run()

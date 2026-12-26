@@ -94,3 +94,13 @@ class StorageTests(unittest.TestCase):
         response.read.return_value = b'{"status":"COMMITTED","submission_id":"wrong","lead_id":1}'
         self.assertEqual(self.box.submit_cf7_form(self.lead)["status"], "PENDING")
         self.assertEqual(self.box.process_outbox()[0]["status"], "PENDING")
+
+    def test_interruption_leaves_committed_outbox_row(self):
+        self.http.side_effect = KeyboardInterrupt
+        with self.assertRaises(KeyboardInterrupt):
+            self.box.submit_cf7_form(self.lead)
+        row, = self.box.get_outbox_items()
+        self.assertEqual(row["submission_id"], self.lead["submission_id"])
+        self.assertEqual(row["status"], "PENDING")
+        self.http.side_effect = self.commit_response
+        self.assertEqual(self.box.process_outbox()[0]["status"], "DELIVERED")

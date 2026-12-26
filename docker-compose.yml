@@ -12,6 +12,7 @@ services:
       WORDPRESS_DB_USER: ${DB_USER:-wp_user}
       WORDPRESS_DB_PASSWORD: ${DB_PASSWORD:-wp_secure_pass_2026}
       WORDPRESS_TABLE_PREFIX: wp_
+      CF7_LAB_WEBHOOK_SECRET: ${WEBHOOK_SECRET:-}
     volumes:
       - wp_data:/var/www/html
       - ./wordpress/plugins/cf7-n8n-integration:/var/www/html/wp-content/plugins/cf7-n8n-integration:ro
@@ -96,11 +97,14 @@ services:
     image: axllent/mailpit:v1.20
     container_name: cf7_lab_mailpit
     restart: unless-stopped
+    command: ["--database", "/data/mailpit.db"]
     ports:
       - "127.0.0.1:8025:8025" # Web UI & HTTP API
       - "127.0.0.1:1025:1025" # SMTP Port
     environment:
       - MP_MAX_MESSAGES=500
+    volumes:
+      - mailpit_data:/data
     networks:
       - portfolio_net
 
@@ -113,6 +117,8 @@ volumes:
     name: cf7_lab_n8n_data
   crm_data:
     name: cf7_lab_crm_data
+  mailpit_data:
+    name: cf7_lab_mailpit_data
 
 networks:
   portfolio_net:

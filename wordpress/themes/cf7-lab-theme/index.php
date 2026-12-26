@@ -19,7 +19,7 @@
                 <h2>Live Lead Intake Form (CF7)</h2>
                 <?php
                 if (shortcode_exists('contact-form-7')) {
-                    echo do_shortcode('[contact-form-7 id="1" title="Lead Intake Form"]');
+                    echo do_shortcode('[contact-form-7 id="' . absint(get_option('cf7_lab_form_id', 1)) . '"]');
                 } else {
                     // Fallback static demonstration form if CF7 is not yet active
                     include(dirname(__DIR__) . '/cf7-form-template.html');

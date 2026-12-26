@@ -68,3 +68,22 @@ class EvidenceTests(unittest.TestCase):
              patch.object(live, "request", return_value='{"Text":"Submission ID: key\\r\\nCRM ID: 1"}'), \
              patch("builtins.print"):
             self.assertEqual(live.verify("name", "key"), (1, ["mail"]))
+
+    def test_smtp_failure_restores_mailpit_if_submission_raises(self):
+        with patch.object(live, "latest_webhook_execution", return_value=None), \
+             patch.object(live, "docker", return_value="false") as cli, \
+             patch.object(live, "submit", side_effect=OSError), patch.object(live, "wait_ready"):
+            with self.assertRaises(OSError):
+                live.smtp_failure("smtp", "previous", ["old"])
+            cli.assert_called_with("start", live.MAIL)
+
+    def test_smtp_failure_requires_same_crm_id_after_retry(self):
+        execution = {"id": 3, "status": "error"}
+        with patch.object(live, "latest_webhook_execution", side_effect=[None, execution]), \
+             patch.object(live, "docker", return_value="false"), patch.object(live, "submit"), \
+             patch.object(live, "event", return_value="key"), patch.object(live, "crm_id", return_value=1), \
+             patch.object(live, "wait_ready"), patch.object(live, "notifications", side_effect=[["old"], []]), \
+             patch.object(live, "retry") as retry, patch.object(live, "verify", return_value=(2, ["new"])):
+            with self.assertRaisesRegex(AssertionError, "changed the CRM ID"):
+                live.smtp_failure("smtp", "previous", ["old"])
+            retry.assert_called_once_with("smtp", "key")

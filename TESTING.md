@@ -19,21 +19,22 @@ docker run --rm --pull=never --network=none --mount "type=bind,source=$($PWD.Pat
 
 Use only the existing lab described in [SETUP.md](SETUP.md). Reserve it for the test. Verify the active published workflow, including its code nodes, all HTTP and SMTP destinations, the effective WordPress webhook and SMTP configuration, and Mailpit relay settings. Verify the effective n8n SMTP host and port from non-secret configuration evidence or have the owner verify them. A credential label or exported workflow alone is insufficient. Stop before enabling the runner if any route remains uncertain.
 
-Only after confirming these routes and permission to interrupt the lab n8n container, run
+Use a disposable or reserved lab whose Mailpit container is backed by the dedicated persistent volume. After confirming local routes and permission to interrupt both lab services, run
 
 ```sh
-python -B tests/e2e_cf7.py --confirmed-local-routing --allow-lab-n8n-restart
+python -B tests/e2e_cf7.py --confirmed-local-routing --allow-lab-n8n-restart --allow-lab-mailpit-restart
 ```
 
-Without both flags the runner exits before connecting. The first flag records operator confirmation for this invocation. The runner checks local Docker ownership, port mappings, WordPress webhook, service readiness, and that exactly one n8n workflow is active with the reviewed CF7 graph and validator. The effective SMTP host and port remain a separate prerequisite.
+Without all three flags the runner exits before connecting. The first flag records operator confirmation for this invocation. The runner checks local Docker ownership, port mappings, Mailpit persistence, WordPress webhook, service readiness, and that exactly one n8n workflow is active with the reviewed CF7 graph and validator. The effective SMTP host and port remain a separate prerequisite.
 
 1. Read the rendered CF7 hidden fields and submit multipart data to the real WordPress REST feedback handler. Require CF7 acceptance, a delivered outbox row, one matching CRM row and a Mailpit notification containing the same submission and CRM IDs. WordPress mail alone cannot satisfy this check.
 2. Stop only cf7_lab_n8n. Submit a second synthetic marker. Require PENDING, no matching CRM row and no n8n notification. Restore n8n in a finally block and wait for readiness.
-3. Invoke the plugin retry worker for just that ID. Check delivery, then replay the stored event through the plugin. Require the original CRM ID, one CRM row and a new correlated notification. This tests sequential CRM deduplication. It does not prove exactly-once email, automatic cron timing, browser interaction or concurrent delivery.
+3. Invoke the plugin retry worker for just that ID. Check delivery, then replay the stored event through the plugin. Require the original CRM ID, one CRM row and the same single notification.
+4. Stop only Mailpit and submit a third synthetic marker. Require CF7 `mail_failed`, a pending outbox row, a committed CRM row and a new failed webhook execution. Restart Mailpit in a finally block. Require the previous message to remain visible and the new marker to have no mail before targeted retry. After retry, require the same CRM ID and one correlated notification.
 
-Use the process exit code and final PASS together. A failed or interrupted run can leave partial evidence. Check n8n state after interruption. Record printed PlanX markers, submission IDs, CRM IDs and Mailpit IDs. Normal success creates two synthetic leads, two current outbox entries, CF7 emails, three workflow notifications and execution history. Never reset storage. Only individually confirmed synthetic records are cleanup candidates with owner approval.
+Use the process exit code and final PASS together. Forced termination can leave partial evidence or a service stopped. Check both service states after interruption. Record printed PlanX markers, submission IDs, CRM IDs and Mailpit IDs. Normal success creates three synthetic leads, three outbox entries, two WordPress emails, three workflow notifications and execution history. Never reset storage. Only individually confirmed synthetic records are cleanup candidates with owner approval.
 
-## CRM V2 review on 2026-12-26
+## CRM V2 initial review on 2026-12-26
 
 | Check | Result |
 | --- | --- |
@@ -43,4 +44,10 @@ Use the process exit code and final PASS together. A failed or interrupted run c
 | Published workflow gate | Offline fixture accepted the reviewed flow and rejected an extra active workflow and validator drift. Read-only inspection of the existing lab found both blockers. |
 | Live CF7, replay, outage and SMTP failure | **BLOCKED.** Two workflows were active, the published CF7 validator differed from the checked-in workflow, and the effective n8n SMTP host and port could not be verified. Zero live submissions or service fault injections. |
 
-The prior SMTP fallback could report PASS after a simulated connection refusal. The isolated tests exercise error handling with mocked transports. The live SMTP case still requires a verified local route and a bounded fault that preserves the existing Mailpit inbox. For that case, require one CRM row, a pending outbox entry, and no notification during refusal, then verify the same CRM ID and one correlated notification after targeted retry.
+The prior SMTP fallback could report PASS after a simulated connection refusal. The follow-up adds the SMTP fault case to the runner. The original lab remains blocked by published workflow and routing checks, and its existing Mailpit container lacks persistent storage.
+
+## Follow-up evidence
+
+- The expanded offline suite passed 17 tests. Ten isolated PHP cases passed, including failure to persist, interruption after persistence, and delivered replay.
+- A clean WordPress and MariaDB pair on a disposable network with no external route seeded the same form twice. The form rendered with the selected theme. A real MariaDB query confirmed `PENDING` before the HTTP stub was called.
+- Disposable Mailpit rejected connections while stopped and retained the original message ID after restart. This checked the restart mechanism independently of CF7 and n8n. The combined live E2E scenario is still **BLOCKED** in the original lab.

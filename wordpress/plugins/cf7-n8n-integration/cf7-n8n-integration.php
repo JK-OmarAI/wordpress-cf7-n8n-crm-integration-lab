@@ -37,7 +37,7 @@ class CF7_N8N_Integration {
 
         // Contact Form 7 submission hook
         add_action('wpcf7_before_send_mail', array($this, 'intercept_submission_id'), 10, 3);
-        add_action('wpcf7_before_send_mail', array($this, 'handle_cf7_submission'), 20, 1);
+        add_action('wpcf7_before_send_mail', array($this, 'handle_cf7_submission'), 20, 2);
 
         // Outbox retry cron schedule
         add_filter('cron_schedules', array($this, 'add_cron_interval'));
@@ -129,7 +129,10 @@ class CF7_N8N_Integration {
     /**
      * Handle completed Contact Form 7 submission
      */
-    public function handle_cf7_submission($contact_form) {
+    public function handle_cf7_submission($contact_form, &$abort = false) {
+        if ($abort) {
+            return;
+        }
         $submission = WPCF7_Submission::get_instance();
         $posted_data = $submission ? $submission->get_posted_data() : array();
 
@@ -156,13 +159,13 @@ class CF7_N8N_Integration {
             'submitted_at'     => current_time('mysql', 1)
         );
 
-        // Immediate dispatch attempt with outbox fallback
-        $this->dispatch_or_enqueue($lead_payload);
+        if (!$this->persist($lead_payload)) {
+            $abort = true;
+            return;
+        }
+        $this->deliver($submission_id);
     }
 
-    /**
-     * Attempt immediate webhook dispatch; fallback to outbox table if failure
-     */
     private function committed($response, $submission_id) {
         if (is_wp_error($response) || !in_array(wp_remote_retrieve_response_code($response), array(200, 201, 202), true)) {
             return false;
@@ -173,120 +176,88 @@ class CF7_N8N_Integration {
             && is_int($body['lead_id'] ?? null) && $body['lead_id'] > 0;
     }
 
-    public function dispatch_or_enqueue($payload) {
+    private function persist($payload) {
         global $wpdb;
-        $webhook_url = get_option('cf7_n8n_webhook_url');
-        $secret      = get_option('cf7_n8n_webhook_secret');
-
-        $headers = array(
-            'Content-Type'       => 'application/json',
-            'X-Webhook-Secret'   => $secret,
-            'X-Submission-ID'    => $payload['submission_id'],
-            'User-Agent'         => 'WordPress-CF7-n8n/' . CF7_N8N_VERSION
-        );
-
-        $response = wp_remote_post($webhook_url, array(
-            'headers'     => $headers,
-            'body'        => wp_json_encode($payload),
-            'timeout'     => 5,
-            'redirection' => 0,
-            'httpversion' => '1.1',
-            'blocking'    => true
-        ));
-
-        $now = current_time('mysql', 1);
-
-        if ($this->committed($response, $payload['submission_id'])) {
-            // Success
-            $wpdb->replace($this->table_name, array(
-                'submission_id' => $payload['submission_id'],
-                'payload'       => wp_json_encode($payload),
-                'status'        => 'DELIVERED',
-                'retry_count'   => 0,
-                'last_error'    => null,
-                'created_at'    => $now,
-                'updated_at'    => $now
-            ), array('%s', '%s', '%s', '%d', '%s', '%s', '%s'));
-            return true;
+        $id = $payload['submission_id'];
+        $body = wp_json_encode($payload);
+        if (!is_string($id) || $id === '' || strlen($id) > 128 || $body === false) {
+            return false;
         }
-
-        // Failure -> Enqueue in durable outbox for retries
-        $error_msg = is_wp_error($response) 
-            ? $response->get_error_message() 
-            : 'HTTP ' . wp_remote_retrieve_response_code($response) . ': ' . wp_remote_retrieve_body($response);
-
-        $wpdb->replace($this->table_name, array(
-            'submission_id' => $payload['submission_id'],
-            'payload'       => wp_json_encode($payload),
-            'status'        => 'PENDING',
-            'retry_count'   => 1,
-            'last_error'    => substr($error_msg, 0, 500),
-            'created_at'    => $now,
-            'updated_at'    => $now
-        ), array('%s', '%s', '%s', '%d', '%s', '%s', '%s'));
-
-        return false;
+        $now = current_time('mysql', 1);
+        // Commit the first payload for this ID before any HTTP attempt.
+        return $wpdb->query($wpdb->prepare(
+            "INSERT INTO {$this->table_name} (submission_id, payload, status, created_at, updated_at)
+             VALUES (%s, %s, 'PENDING', %s, %s)
+             ON DUPLICATE KEY UPDATE submission_id = submission_id",
+            $id, $body, $now, $now
+        )) !== false;
     }
 
-    /**
-     * Background outbox retry processor
-     */
+    public function dispatch_or_enqueue($payload) {
+        return $this->persist($payload) && $this->deliver($payload['submission_id']);
+    }
+
+    private function deliver($submission_id) {
+        global $wpdb;
+        // A connection-scoped lock serializes dispatch and retry for the same row.
+        // If PHP exits, the database releases the lock and the pending row remains.
+        $lock = hash('sha256', DB_NAME . ':' . $this->table_name . ':' . strtolower($submission_id));
+        if ((string) $wpdb->get_var($wpdb->prepare('SELECT GET_LOCK(%s, 0)', $lock)) !== '1') {
+            return false;
+        }
+
+        try {
+            $item = $wpdb->get_row($wpdb->prepare(
+                "SELECT id, submission_id, payload, status, retry_count FROM {$this->table_name} WHERE submission_id = %s",
+                $submission_id
+            ));
+            if (!$item || $item->status !== 'PENDING' || (int) $item->retry_count >= 5) {
+                return $item && $item->status === 'DELIVERED';
+            }
+
+            $response = wp_remote_post(get_option('cf7_n8n_webhook_url'), array(
+                'headers' => array(
+                    'Content-Type'    => 'application/json',
+                    'X-Webhook-Secret' => get_option('cf7_n8n_webhook_secret'),
+                    'X-Submission-ID' => $item->submission_id,
+                    'User-Agent'      => 'WordPress-CF7-n8n/' . CF7_N8N_VERSION,
+                ),
+                'body'        => $item->payload,
+                'timeout'     => 5,
+                'redirection' => 0,
+                'blocking'    => true,
+            ));
+
+            $delivered = $this->committed($response, $item->submission_id);
+            $attempts = (int) $item->retry_count + 1;
+            $error = null;
+            if (!$delivered) {
+                $error = is_wp_error($response)
+                    ? $response->get_error_message()
+                    : 'Unexpected acknowledgement, HTTP ' . wp_remote_retrieve_response_code($response);
+            }
+            $changed = $wpdb->update($this->table_name, array(
+                'status'      => $delivered ? 'DELIVERED' : ($attempts >= 5 ? 'FAILED' : 'PENDING'),
+                'retry_count' => $attempts,
+                'last_error'  => $error === null ? null : substr($error, 0, 500),
+                'updated_at'  => current_time('mysql', 1),
+            ), array('id' => $item->id, 'status' => 'PENDING', 'retry_count' => $item->retry_count));
+            return $delivered && $changed === 1;
+        } finally {
+            $wpdb->get_var($wpdb->prepare('SELECT RELEASE_LOCK(%s)', $lock));
+        }
+    }
+
     public function process_outbox($only_id = null) {
         global $wpdb;
-        $max_retries = 5;
-
-        // Manual retries can target a single event without draining unrelated rows.
-        $sql = "SELECT * FROM {$this->table_name} WHERE status = 'PENDING' AND retry_count < %d";
-        $args = array($max_retries);
+        $sql = "SELECT submission_id FROM {$this->table_name} WHERE status = 'PENDING' AND retry_count < %d";
+        $args = array(5);
         if ($only_id !== null && $only_id !== '') {
             $sql .= " AND submission_id = %s";
             $args[] = $only_id;
         }
-        $pending_items = $wpdb->get_results($wpdb->prepare($sql . " ORDER BY id ASC LIMIT 20", $args));
-
-        if (empty($pending_items)) {
-            return;
-        }
-
-        $webhook_url = get_option('cf7_n8n_webhook_url');
-        $secret      = get_option('cf7_n8n_webhook_secret');
-
-        foreach ($pending_items as $item) {
-            $payload = json_decode($item->payload, true);
-            $headers = array(
-                'Content-Type'       => 'application/json',
-                'X-Webhook-Secret'   => $secret,
-                'X-Submission-ID'    => $item->submission_id,
-                'User-Agent'         => 'WordPress-CF7-n8n-Outbox/' . CF7_N8N_VERSION
-            );
-
-            $response = wp_remote_post($webhook_url, array(
-                'headers'     => $headers,
-                'body'        => wp_json_encode($payload),
-                'timeout'     => 5,
-                'redirection' => 0,
-                'blocking'    => true
-            ));
-
-            $now = current_time('mysql', 1);
-
-            if ($this->committed($response, $item->submission_id)) {
-                $wpdb->update($this->table_name, array(
-                    'status'      => 'DELIVERED',
-                    'updated_at'  => $now
-                ), array('id' => $item->id));
-            } else {
-                $retries = $item->retry_count + 1;
-                $status  = ($retries >= $max_retries) ? 'FAILED' : 'PENDING';
-                $err     = is_wp_error($response) ? $response->get_error_message() : 'HTTP ' . wp_remote_retrieve_response_code($response);
-
-                $wpdb->update($this->table_name, array(
-                    'status'      => $status,
-                    'retry_count' => $retries,
-                    'last_error'  => substr($err, 0, 500),
-                    'updated_at'  => $now
-                ), array('id' => $item->id));
-            }
+        foreach ($wpdb->get_col($wpdb->prepare($sql . " ORDER BY id ASC LIMIT 20", $args)) as $id) {
+            $this->deliver($id);
         }
     }
 

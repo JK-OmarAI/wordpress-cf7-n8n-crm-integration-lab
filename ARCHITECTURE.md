@@ -28,7 +28,7 @@ sequenceDiagram
 
     Visitor->>WP: Submits Contact Form 7
     WP->>Outbox: Intercept submission & generate submission_id
-    Note over Outbox: Save the outcome after dispatch
+    Note over Outbox: Persist PENDING before webhook I/O and update the same row after dispatch
 
     WP->>n8n: POST /webhook/cf7-intake (Headers: X-Webhook-Secret, X-Submission-ID)
     alt n8n Unreachable or Timeout

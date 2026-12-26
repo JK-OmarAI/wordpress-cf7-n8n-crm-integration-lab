@@ -90,9 +90,9 @@ Mailpit inspects the notification email sent by n8n via SMTP (`mailpit:1025`):
 
 ## 4. Integration Architecture & Reliability Mechanisms
 
-The plugin dispatches once from `wpcf7_before_send_mail`. A matching `COMMITTED` response with the submission ID and a positive integer CRM ID is required for `DELIVERED`. A failed attempt goes to `PENDING`. WP-Cron retries up to five attempts including the original. Timing depends on the scheduler.
+The plugin saves the outbox row as `PENDING` before the first webhook attempt. A matching `COMMITTED` response with the submission ID and a positive integer CRM ID is required for `DELIVERED`. If PHP terminates during the HTTP call, the pending row remains retryable. WP-Cron retries up to five recorded attempts including the original. Timing depends on the scheduler.
 
-The SQLite unique key protects against sequential replay of the same submission ID. New submissions can have different IDs. An intentional replay can send another notification.
+An already delivered submission ID short-circuits in WordPress. The SQLite unique key also protects against reprocessing the CRM record when the response to a completed delivery is lost. Notification delivery can still repeat if the recipient accepted it before the webhook acknowledgement was lost.
 
 ## 5. Test evidence
 
