@@ -1,4 +1,4 @@
-# WordPress Contact Form 7 → n8n CRM Integration Lab
+# WordPress Contact Form 7 → n8n CRM Integration Lab — V2
 
 [![Project Classification: Independent Local Reference Implementation](https://img.shields.io/badge/Classification-Independent%20Reference%20Implementation-blue.svg)](#disclaimer--integrity-notice)
 [![Data: Synthetic Only](https://img.shields.io/badge/Data-Synthetic%20Only-green.svg)](#disclaimer--integrity-notice)
@@ -50,7 +50,7 @@ The user fills out the responsive lead intake form rendered on the WordPress lan
 ![WordPress Contact Form 7 Form](docs/screenshots/01_wordpress_cf7_form.png)
 
 ### Step 2: Form Submission Confirmation
-Upon form submission, Contact Form 7 confirms successful delivery (`"Thank you for your message. It has been sent."`), while the custom plugin intercepts the submission and attempts to deliver the lead to n8n:
+Contact Form 7 confirms form acceptance (`"Thank you for your message. It has been sent."`), while the custom plugin intercepts the submission and attempts delivery to n8n. The form message alone is not evidence of CRM delivery:
 
 ![Form Submission Success Notice](docs/screenshots/02_cf7_submission_success.png)
 
@@ -94,14 +94,20 @@ The plugin saves the outbox row as `PENDING` before the first webhook attempt. A
 
 An already delivered submission ID short-circuits in WordPress. The SQLite unique key also protects against reprocessing the CRM record when the response to a completed delivery is lost. Notification delivery can still repeat if the recipient accepted it before the webhook acknowledgement was lost.
 
-## 5. Test evidence
+## 5. V2 verification
 
-**CRM V2 review status: live E2E failed; release approval pending.** Independent offline verification passed 21 Python tests and 14 Node workflow/diagnostic fixtures; the prior local PHP verification reported 10 isolated cases. These are not a substitute for the complete live integration matrix. The latest changes reconcile runtime webhook authentication, IF v2 conditions and mail formatting, and preserve sanitized execution diagnostics.
+**Approved local reference implementation — 2026-12-26.** The independently checked runtime code at [`e47a5c8`](https://github.com/JK-OmarAI/wordpress-cf7-n8n-crm-integration-lab/commit/e47a5c8b3fb342d107b8c06bd37d4293661f21ef) passed 21 Python tests and 14 Node workflow/diagnostic fixtures. The full live integration matrix subsequently passed in a separate disposable internal-only Docker lab (runner exit code 0). The earlier local PHP harness reported 10 passing isolated cases; those were not rerun in the final round.
 
-Read-only inspection found an extra active n8n workflow and a published CF7 validator that differs from the repository. The effective SMTP destination remains unverified. The previous acceptance runner could return PASS after an SMTP connection refusal. This round also corrected an evidence check that accepted `CRM ID: 1.5` for CRM record `1`.
+| Live scenario | Verified result |
+| --- | --- |
+| Normal CF7 delivery | Outbox DELIVERED, one CRM row, one matching Mailpit notice |
+| n8n outage and recovery | Outbox PENDING while unavailable, then DELIVERED after targeted retry |
+| Same-ID replay | Original CRM row and Mailpit message ID retained; no extra notice |
+| SMTP failure and recovery | Original inbox retained; PENDING during failure; same CRM row DELIVERED after recovery with one matching notice |
 
-See [verification commands and limits](TESTING.md) and the [one-page evidence summary](docs/screenshots/17_plan_x_crm_v2_evidence.png).
+Routing and SMTP checks were completed before sending synthetic data. An expected n8n SMTP-node error was captured during fault injection and recovery was proven. Earlier failed or blocked runs are kept as historical evidence; the original lab was not modified.
 
+See [verification commands, baseline and limits](TESTING.md), [PR #1 with the recorded live evidence](https://github.com/JK-OmarAI/wordpress-cf7-n8n-crm-integration-lab/pull/1), and the [historical evidence summary](docs/screenshots/17_plan_x_crm_v2_evidence.png).
 
 ## 6. Limitations & Operational Boundaries
 
@@ -111,12 +117,13 @@ To maintain technical accuracy and integrity, this reference implementation has 
 2. **Local Mock CRM:** The CRM service is an independent FastAPI + SQLite microservice. It is not connected to commercial SaaS CRMs (such as Salesforce, HubSpot, or Zoho).
 3. **Sandbox email only.** Confirm the active n8n SMTP destination before testing.
 4. **Local Reference Architecture:** This project was developed as a standalone engineering reference to evaluate integration patterns; it does not represent paid client deliverables or commercial client deployments.
+5. **Delivery bounds:** The live matrix established targeted retry and sequential replay behavior, not automatic scheduler timing, concurrent handoff behavior, or exactly-once email under lost acknowledgements.
 
 ---
 
 ## 7. Local Setup & Quick Start Guide
 
-[Local setup and ports](SETUP.md) · [Repository](https://github.com/Jk-7bod7/wordpress-cf7-n8n-crm-integration-lab)
+[Local setup and ports](SETUP.md) · [Repository](https://github.com/JK-OmarAI/wordpress-cf7-n8n-crm-integration-lab)
 
 ## 8. Repository Structure
 
@@ -158,6 +165,8 @@ To maintain technical accuracy and integrity, this reference implementation has 
 └── tests/
     ├── test_unit.py
     ├── test_portfolio_024.py   # Offline integration
+    ├── test_n8n_workflow.cjs   # Offline workflow and diagnostic fixtures
+    ├── n8n_diagnostics.cjs     # Bounded sanitized execution metadata
     └── e2e_cf7.py              # Explicit local Docker test
 ```
 
