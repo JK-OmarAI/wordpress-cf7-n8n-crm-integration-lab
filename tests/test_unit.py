@@ -14,6 +14,21 @@ from crm.database import mask_email
 
 
 class EvidenceTests(unittest.TestCase):
+    def test_cf7_submission_identifies_test_client(self):
+        html = '<input name="_wpcf7" value="4"><input name="_wpcf7_unit_tag" value="wpcf7-f4-o1">'
+        with patch.object(live, "request", side_effect=[html, '{"status":"mail_sent"}']) as request:
+            live.submit("PlanX" + "a" * 20)
+        post_args = request.call_args.args
+        self.assertEqual(post_args[0], 8088)
+        self.assertEqual(post_args[3].get("User-Agent"), "BLACKWALL-CRM-Lab-E2E/1.0")
+        self.assertTrue(post_args[3]["Content-Type"].startswith("multipart/form-data; boundary="))
+
+    def test_cf7_still_rejects_spam_response(self):
+        html = '<input name="_wpcf7" value="4"><input name="_wpcf7_unit_tag" value="wpcf7-f4-o1">'
+        with patch.object(live, "request", side_effect=[html, '{"status":"spam"}']):
+            with self.assertRaisesRegex(AssertionError, "Unexpected CF7 status: spam"):
+                live.submit("PlanX" + "b" * 20)
+
     def test_mask(self):
         self.assertEqual(mask_email("fixture@example.invalid"), "f***@example.invalid")
 
