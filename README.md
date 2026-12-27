@@ -13,6 +13,14 @@
 
 ---
 
+## PLAN X | Optional Google Sheets copy
+
+[![One form, three deliveries. Synthetic integration lab.](docs/sheets/cover.png)](docs/sheets/README.md)
+
+A separate CRM worker mirrors each new lead to a fixed row. The original form, n8n webhook and email path stay usable during a Sheets outage. The mirror is **off by default**. Use **mock** for the local walkthrough. [Live Google Sheets validation](docs/sheets/live.md) passed with four synthetic leads, four local notifications and four matching rows in a private sandbox.
+
+[Setup and recovery](docs/sheets/README.md) | [Architecture](docs/sheets/architecture.svg) | [Demo](docs/sheets/demo.mp4) | [Test evidence and limitations](docs/sheets/results.md)
+
 ## 1. Project Overview
 
 Web form integrations commonly suffer from silent delivery failures caused by unauthenticated mail transfer agents (`wp_mail`), external API rate limits, transient network partitions, or downstream CRM downtime.
@@ -33,7 +41,8 @@ flowchart LR
 
     subgraph BACKEND["Storage & Sandbox Layer"]
         D -->|Valid POST /api/leads| CRM[("FastAPI Mock CRM<br>SQLite Idempotency Gate (:8000)")]
-        D -->|SMTP Relay :1025| MP["Mailpit Email Sandbox<br>Local target (:8025)"]
+        CRM -->|n8n sends after commit| MP["Mailpit Email Sandbox<br>Local target (:8025)"]
+        CRM -.->|Optional transactional job| S["Sheets worker / local mock or sandbox"]
         D -->|Validation Error 400| ERR["Granular Webhook Response"]
     end
 ```

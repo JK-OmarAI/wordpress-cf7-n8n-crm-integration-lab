@@ -1,0 +1,109 @@
+{
+  "leads": [
+    {
+      "submission": "cf7_4ec04cce-b382-43f4-9070-d17d93dd3f80",
+      "lead": 1,
+      "notice": "ZRxXxsuY68ymfGuYSSK986"
+    },
+    {
+      "submission": "cf7_155c3bdd-a8f4-4dc9-b81d-45f51aec70b7",
+      "lead": 4,
+      "notice": "oSCLeiyDpC296vRifYkhKc"
+    },
+    {
+      "submission": "cf7_b3bbc154-cd9e-4f4f-ac0c-cda57d78ca7a",
+      "lead": 2,
+      "notice": "jhPAJQZ6rY8Qf4skk85Y5b"
+    },
+    {
+      "submission": "cf7_3796fdb8-1ef1-4556-bdb5-b446440ba2a5",
+      "lead": 3,
+      "notice": "KYd5KbgACdF6J7u82ZD9K5"
+    }
+  ],
+  "jobs": [
+    [
+      1,
+      "DELIVERED",
+      2,
+      null
+    ],
+    [
+      2,
+      "DELIVERED",
+      1,
+      null
+    ],
+    [
+      3,
+      "DELIVERED",
+      1,
+      null
+    ],
+    [
+      4,
+      "DELIVERED",
+      1,
+      null
+    ]
+  ],
+  "events": [
+    {
+      "method": "GET",
+      "row": 2,
+      "successful_response": true,
+      "local_loss": false
+    },
+    {
+      "method": "PUT",
+      "row": 2,
+      "successful_response": true,
+      "local_loss": true
+    },
+    {
+      "method": "GET",
+      "row": 3,
+      "successful_response": true,
+      "local_loss": false
+    },
+    {
+      "method": "PUT",
+      "row": 3,
+      "successful_response": true,
+      "local_loss": false
+    },
+    {
+      "method": "GET",
+      "row": 4,
+      "successful_response": true,
+      "local_loss": false
+    },
+    {
+      "method": "PUT",
+      "row": 4,
+      "successful_response": true,
+      "local_loss": false
+    },
+    {
+      "method": "GET",
+      "row": 5,
+      "successful_response": true,
+      "local_loss": false
+    },
+    {
+      "method": "PUT",
+      "row": 5,
+      "successful_response": true,
+      "local_loss": false
+    },
+    {
+      "method": "GET",
+      "row": 2,
+      "successful_response": true,
+      "local_loss": false
+    }
+  ],
+  "rows": 4,
+  "formula_strings": 8,
+  "local_response_loss": 1
+}

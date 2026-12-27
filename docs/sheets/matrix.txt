@@ -1,0 +1,56 @@
+Started isolated project cf7-live-aa390d5c
+Isolated services created without pulling images
+Local CF7 form ready: 5
+import local SMTP fixture OK
+import reviewed flow OK
+publish reviewed flow OK
+published SMTP fixture binding matches
+Routing verified: internal-only network, seeded WordPress webhook, local CRM, Mailpit SMTP EHLO and persistent inbox
+BEGIN full live matrix with external diagnostic file
+Synthetic markers: PlanX8b557235b5464eb997e2 PlanX903fb273953f4a0c83ed PlanXb71fbded6fd14e6b8544
+PlanX8b557235b5464eb997e2 cf7_6b775d19-7f23-480b-8ab6-d968641d58f6 DELIVERED
+CRM 1 Mailpit 3ojfqrimQWTCvcXY6PNcwj
+PlanX903fb273953f4a0c83ed cf7_5590d1ee-15c2-4eb5-a035-82cf7f3e7537 PENDING
+PlanX903fb273953f4a0c83ed cf7_5590d1ee-15c2-4eb5-a035-82cf7f3e7537 DELIVERED
+CRM 2 Mailpit e9uNFAPKpHFsMXX7ZYBXwg
+PlanX903fb273953f4a0c83ed cf7_5590d1ee-15c2-4eb5-a035-82cf7f3e7537 DELIVERED
+CRM 2 Mailpit e9uNFAPKpHFsMXX7ZYBXwg
+PlanXb71fbded6fd14e6b8544 cf7_95730019-dbdf-400a-a38a-be951e05c2e5 PENDING
+PlanXb71fbded6fd14e6b8544 cf7_95730019-dbdf-400a-a38a-be951e05c2e5 DELIVERED
+CRM 3 Mailpit cRHpvnGhB6M6UJvmy4k2ts
+PASS: CF7, duplicate replay, n8n outage/recovery and SMTP failure/recovery
+PlanX8b557235b5464eb997e2 cf7_6b775d19-7f23-480b-8ab6-d968641d58f6 DELIVERED
+CRM 1 Mailpit 3ojfqrimQWTCvcXY6PNcwj
+Sheets mock cf7_6b775d19-7f23-480b-8ab6-d968641d58f6 DELIVERED 1
+PlanX903fb273953f4a0c83ed cf7_5590d1ee-15c2-4eb5-a035-82cf7f3e7537 DELIVERED
+CRM 2 Mailpit e9uNFAPKpHFsMXX7ZYBXwg
+Sheets mock cf7_5590d1ee-15c2-4eb5-a035-82cf7f3e7537 DELIVERED 1
+PlanXb71fbded6fd14e6b8544 cf7_95730019-dbdf-400a-a38a-be951e05c2e5 DELIVERED
+CRM 3 Mailpit cRHpvnGhB6M6UJvmy4k2ts
+Sheets mock cf7_95730019-dbdf-400a-a38a-be951e05c2e5 DELIVERED 1
+PlanX2ef9c2df57d348808026 cf7_600d1b0c-0220-42bf-94ad-980bfc12e197 DELIVERED
+CRM 6 Mailpit 3aCJCuFKL22kqFjFaupKTd
+Sheets mock cf7_600d1b0c-0220-42bf-94ad-980bfc12e197 DELIVERED 1
+PlanXd1f10144a4214504b856 cf7_9ac10d48-819e-4681-affb-934efb85562d DELIVERED
+CRM 4 Mailpit cwzDW9V4REUMk8LkwyxDFu
+Sheets mock cf7_9ac10d48-819e-4681-affb-934efb85562d DELIVERED 1
+PlanX4c6f8b8985c045f4860f cf7_3b57ffd8-af9b-4a12-86bb-4ff7aebadfd4 DELIVERED
+CRM 5 Mailpit cD5CsZYbHQaUf5YkBefb4U
+Sheets mock cf7_3b57ffd8-af9b-4a12-86bb-4ff7aebadfd4 DELIVERED 1
+PlanX97b5710784a9476d8e4d cf7_4242fd5c-0190-4d2e-8745-d22019e74b87 DELIVERED
+Sheets mock cf7_4242fd5c-0190-4d2e-8745-d22019e74b87 PENDING 2 HTTP_429
+CRM 7 Mailpit 3Yv8KsGPPvu7ScNtBDdAHs
+PlanX97b5710784a9476d8e4d cf7_4242fd5c-0190-4d2e-8745-d22019e74b87 DELIVERED
+CRM 7 Mailpit 3Yv8KsGPPvu7ScNtBDdAHs
+Sheets mock cf7_4242fd5c-0190-4d2e-8745-d22019e74b87 DELIVERED 3
+PlanX97022f76a2214476b499 cf7_f9289852-c6dc-435d-8bd0-64c6a3854126 DELIVERED
+Sheets mock cf7_f9289852-c6dc-435d-8bd0-64c6a3854126 PENDING 2 HTTP_503
+CRM 8 Mailpit BDuet3szE2CVfiSivtbSmb
+PlanX97022f76a2214476b499 cf7_f9289852-c6dc-435d-8bd0-64c6a3854126 DELIVERED
+CRM 8 Mailpit BDuet3szE2CVfiSivtbSmb
+Sheets mock cf7_f9289852-c6dc-435d-8bd0-64c6a3854126 DELIVERED 3
+PASS: mock Sheets correlation, concurrency, quota and outage recovery
+Confirmed 8 distinct CRM leads, Sheets jobs and Mailpit notifications
+END full live matrix: PASS; persisted sanitized diagnostics before teardown
+Sanitized diagnostics retained before teardown: 627 bytes
+Isolated cleanup exit 0

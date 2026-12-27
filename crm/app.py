@@ -1,13 +1,20 @@
 import logging
+import os
+from threading import Event, Thread
+from fastapi.responses import HTMLResponse
+from fastapi.staticfiles import StaticFiles
+from pathlib import Path
 from datetime import datetime, timezone
 from typing import List
 from fastapi import FastAPI, HTTPException, status, Response
 from fastapi.middleware.cors import CORSMiddleware
 
 try:
+    from . import sheets
     from .models import LeadCreate, LeadResponse, HealthResponse
     from .database import init_db, insert_lead, get_leads, get_lead_by_id, count_leads
 except (ImportError, ValueError):
+    import sheets
     from models import LeadCreate, LeadResponse, HealthResponse
     from database import init_db, insert_lead, get_leads, get_lead_by_id, count_leads
 
@@ -24,6 +31,10 @@ app = FastAPI(
     version="1.0.0"
 )
 
+fonts = Path(__file__).parent / "fonts"
+if sheets.target() == "mock" and fonts.is_dir():
+    app.mount("/fonts", StaticFiles(directory=fonts), name="fonts")
+
 app.add_middleware(
     CORSMiddleware,
     allow_origins=["*"],
@@ -36,6 +47,32 @@ app.add_middleware(
 def on_startup():
     init_db()
     logger.info("Mock CRM database initialized.")
+    if sheets.target():
+        app.state.stop = Event()
+        app.state.mirror = Thread(target=sheets.worker, args=(app.state.stop,), daemon=True)
+        app.state.mirror.start()
+    elif os.getenv("SHEETS_MODE", "off") != "off":
+        logger.error("Sheets disabled due to invalid mode or sandbox ID")
+
+
+@app.on_event("shutdown")
+def stop_mirror():
+    if hasattr(app.state, "mirror"):
+        app.state.stop.set()
+        app.state.mirror.join(timeout=3)
+
+
+@app.get("/mock-sheet", response_class=HTMLResponse, include_in_schema=False)
+def mock_sheet():
+    if sheets.target() != "mock":
+        raise HTTPException(status_code=404)
+    if __package__:
+        from .sheet_preview import preview
+    else:
+        from sheet_preview import preview
+    return HTMLResponse(preview(), headers={"Cache-Control": "no-store",
+                        "Content-Security-Policy": "default-src 'none'; style-src 'unsafe-inline'; font-src 'self'"})
+
 
 def mask_email(email: str) -> str:
     if "@" in email:

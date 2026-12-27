@@ -12,6 +12,8 @@ Use Docker Engine or Docker Desktop with Compose v2 and Python 3.11+. The offlin
 | Mailpit | http://127.0.0.1:8025/ and 127.0.0.1:1025 | mailpit:1025 |
 | MariaDB | internal only | db:3306 |
 
+For the [optional Sheets walkthrough](docs/sheets/README.md), choose mock mode before starting the stack. Default mode keeps spreadsheet delivery disabled.
+
 ## Fresh demo
 
 1. Use a fresh clone on a local Docker context where the listed ports and the fixed `cf7_lab_*` Docker names are free. Run commands from the repository root. Create `.env` from `.env.example` with unique local values using the following command. It refuses to overwrite an existing file.

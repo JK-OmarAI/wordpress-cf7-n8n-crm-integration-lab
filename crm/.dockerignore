@@ -1,0 +1,8 @@
+*
+!Dockerfile
+!requirements.txt
+!app.py
+!database.py
+!models.py
+!sheets.py
+!sheet_preview.py
