@@ -104,3 +104,16 @@ class StorageTests(unittest.TestCase):
         self.assertEqual(row["status"], "PENDING")
         self.http.side_effect = self.commit_response
         self.assertEqual(self.box.process_outbox()[0]["status"], "DELIVERED")
+
+    def test_slow_failure_cannot_reverse_a_parallel_ack(self):
+        self.http.side_effect = TimeoutError()
+        self.box.submit_cf7_form(self.lead)
+        def delayed_failure(request, timeout):
+            self.http.side_effect = self.commit_response
+            self.assertEqual(self.box.process_outbox()[0]["status"], "DELIVERED")
+            raise TimeoutError("late response")
+        self.http.side_effect = delayed_failure
+        observed = self.box.process_outbox()
+        self.assertEqual(self.box.get_outbox_items()[0]["status"], "DELIVERED")
+        self.assertEqual(observed[0]["status"], "DELIVERED")
+        self.assertEqual(self.box.process_outbox(), [])

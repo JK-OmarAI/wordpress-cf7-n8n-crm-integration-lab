@@ -6,8 +6,8 @@ from fastapi.staticfiles import StaticFiles
 from pathlib import Path
 from datetime import datetime, timezone
 from typing import List
-from fastapi import FastAPI, HTTPException, status, Response
-from fastapi.middleware.cors import CORSMiddleware
+from fastapi import FastAPI, HTTPException, status, Response, Query
+from contextlib import asynccontextmanager
 
 try:
     from . import sheets
@@ -25,41 +25,34 @@ logging.basicConfig(
 )
 logger = logging.getLogger("mock_crm")
 
+@asynccontextmanager
+async def lifespan(app):
+    init_db()
+    mirror = None
+    stop = Event()
+    if sheets.target():
+        mirror = Thread(target=sheets.worker, args=(stop,), daemon=True)
+        mirror.start()
+    elif os.getenv("SHEETS_MODE", "off") != "off":
+        logger.error("Sheets disabled due to invalid mode or sandbox ID")
+    try:
+        yield
+    finally:
+        if mirror:
+            stop.set()
+            mirror.join(timeout=3)
+
+
 app = FastAPI(
     title="Mock CRM API",
     description="Local synthetic CRM backed by SQLite for PORTFOLIO-024",
-    version="1.0.0"
+    version="2.0.0",
+    lifespan=lifespan,
 )
 
 fonts = Path(__file__).parent / "fonts"
 if sheets.target() == "mock" and fonts.is_dir():
     app.mount("/fonts", StaticFiles(directory=fonts), name="fonts")
-
-app.add_middleware(
-    CORSMiddleware,
-    allow_origins=["*"],
-    allow_credentials=True,
-    allow_methods=["*"],
-    allow_headers=["*"],
-)
-
-@app.on_event("startup")
-def on_startup():
-    init_db()
-    logger.info("Mock CRM database initialized.")
-    if sheets.target():
-        app.state.stop = Event()
-        app.state.mirror = Thread(target=sheets.worker, args=(app.state.stop,), daemon=True)
-        app.state.mirror.start()
-    elif os.getenv("SHEETS_MODE", "off") != "off":
-        logger.error("Sheets disabled due to invalid mode or sandbox ID")
-
-
-@app.on_event("shutdown")
-def stop_mirror():
-    if hasattr(app.state, "mirror"):
-        app.state.stop.set()
-        app.state.mirror.join(timeout=3)
 
 
 @app.get("/mock-sheet", response_class=HTMLResponse, include_in_schema=False)
@@ -92,27 +85,30 @@ def health():
             timestamp=datetime.now(timezone.utc).isoformat()
         )
     except Exception as e:
-        logger.error(f"Health check failed: {e}")
+        logger.error(f"Health check failed: {type(e).__name__}")
         raise HTTPException(status_code=500, detail="Database unreachable")
 
 @app.post("/api/leads", response_model=LeadResponse, status_code=status.HTTP_201_CREATED)
 def create_lead(lead_in: LeadCreate, response: Response):
-    masked = mask_email(lead_in.email)
-    logger.info(f"Received lead ingestion request | submission_id={lead_in.submission_id} | email={masked} | service={lead_in.service_required}")
     try:
-        result = insert_lead(lead_in.dict())
+        result = insert_lead(lead_in.model_dump())
         if result.get("is_duplicate"):
+            # Storage retains the first record. Only return it for the same normalized input.
+            if any(result[key] != value for key, value in lead_in.model_dump().items()):
+                raise HTTPException(status_code=409, detail="Submission ID already used for a different lead")
             response.status_code = status.HTTP_200_OK
-            logger.info(f"Duplicate submission detected | submission_id={lead_in.submission_id} -> Returning existing record ID={result['id']}")
+            logger.info("Duplicate submission retained")
         else:
-            logger.info(f"New lead committed to SQLite | ID={result['id']} | submission_id={lead_in.submission_id}")
+            logger.info("New synthetic record committed")
         return result
+    except HTTPException:
+        raise
     except Exception as e:
-        logger.error(f"Error persisting lead: {e}")
+        logger.error(f"Error persisting lead: {type(e).__name__}")
         raise HTTPException(status_code=500, detail="Internal CRM persistence failure")
 
 @app.get("/api/leads", response_model=List[LeadResponse])
-def list_leads(limit: int = 50, offset: int = 0):
+def list_leads(limit: int = Query(50, ge=1, le=200), offset: int = Query(0, ge=0)):
     return get_leads(limit=limit, offset=offset)
 
 @app.get("/api/leads/{lead_id}", response_model=LeadResponse)

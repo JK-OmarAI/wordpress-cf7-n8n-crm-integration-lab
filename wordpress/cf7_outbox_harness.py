@@ -89,7 +89,7 @@ class WordPressCF7OutboxHarness:
                     result.update(success=True, http_code=response.status, response=body)
             except Exception as exc:
                 status = "FAILED" if attempts + 1 >= 5 else "PENDING"
-                error = str(exc)
+                error = type(exc).__name__
                 result["error"] = error
                 if isinstance(exc, urllib.error.HTTPError):
                     result["http_code"] = exc.code
@@ -98,49 +98,52 @@ class WordPressCF7OutboxHarness:
                 WHERE submission_id=? AND status='PENDING' AND retry_count=?
             """, (status, attempts + 1, error, datetime.now(timezone.utc).isoformat(), submission_id, attempts))
             conn.commit()
+            actual = conn.execute("SELECT status FROM wp_cf7_n8n_outbox WHERE submission_id=?",
+                                  (submission_id,)).fetchone()[0]
+            if actual != status:
+                return dict(submission_id=submission_id, status=actual, success=actual=="DELIVERED")
             result["status"] = status
             return result
 
     def process_outbox(self, max_retries: int = 5) -> List[Dict[str, Any]]:
-        conn = sqlite3.connect(self.db_path)
-        conn.row_factory = sqlite3.Row
-        cursor = conn.cursor()
-        cursor.execute("SELECT * FROM wp_cf7_n8n_outbox WHERE status = 'PENDING' AND retry_count < ? ORDER BY id ASC", (max_retries,))
-        items = [dict(r) for r in cursor.fetchall()]
+        with closing(sqlite3.connect(self.db_path)) as conn:
+            conn.row_factory = sqlite3.Row
+            items = conn.execute("""
+                SELECT * FROM wp_cf7_n8n_outbox
+                WHERE status='PENDING' AND retry_count < ? ORDER BY id
+            """, (max_retries,)).fetchall()
 
         results = []
         for item in items:
-            payload = json.loads(item["payload"])
-            data_bytes = json.dumps(payload).encode("utf-8")
-            req = urllib.request.Request(self.webhook_url, data=data_bytes, method="POST", headers={
-                "Content-Type": "application/json",
-                "X-Webhook-Secret": self.webhook_secret,
-                "X-Submission-ID": item["submission_id"],
-                "User-Agent": "WordPress-CF7-n8n-Outbox/1.0.0"
-            })
-            now_iso = datetime.now(timezone.utc).isoformat()
+            key = item["submission_id"]
+            request = urllib.request.Request(
+                self.webhook_url, data=item["payload"].encode("utf-8"), method="POST",
+                headers={"Content-Type": "application/json", "X-Webhook-Secret": self.webhook_secret,
+                         "X-Submission-ID": key, "User-Agent": "WordPress-CF7-n8n-Outbox/2.0.0"})
+            attempts = item["retry_count"] + 1
+            error = None
             try:
-                with urllib.request.urlopen(req, timeout=5.0) as resp:
-                    require_commit(resp, item["submission_id"])
-                    cursor.execute("UPDATE wp_cf7_n8n_outbox SET status = 'DELIVERED', updated_at = ? WHERE id = ?", (now_iso, item["id"]))
-                    results.append({"id": item["id"], "submission_id": item["submission_id"], "status": "DELIVERED"})
-            except urllib.error.HTTPError as e:
-                retries = item["retry_count"] + 1
-                status = "FAILED" if retries >= max_retries else "PENDING"
-                err = f"HTTP {e.code}: {e.reason}"
-                cursor.execute("UPDATE wp_cf7_n8n_outbox SET status = ?, retry_count = ?, last_error = ?, updated_at = ? WHERE id = ?",
-                               (status, retries, err, now_iso, item["id"]))
-                results.append({"id": item["id"], "submission_id": item["submission_id"], "status": status, "error": err})
-            except Exception as e:
-                retries = item["retry_count"] + 1
-                status = "FAILED" if retries >= max_retries else "PENDING"
-                err = f"Network error: {str(e)}"
-                cursor.execute("UPDATE wp_cf7_n8n_outbox SET status = ?, retry_count = ?, last_error = ?, updated_at = ? WHERE id = ?",
-                               (status, retries, err, now_iso, item["id"]))
-                results.append({"id": item["id"], "submission_id": item["submission_id"], "status": status, "error": err})
+                with urllib.request.urlopen(request, timeout=5.0) as response:
+                    require_commit(response, key)
+                status = "DELIVERED"
+            except (OSError, ValueError, TypeError) as exc:
+                status = "FAILED" if attempts >= max_retries else "PENDING"
+                error = type(exc).__name__
 
-        conn.commit()
-        conn.close()
+            # A retry snapshot may have been superseded while awaiting the remote ACK.
+            with closing(sqlite3.connect(self.db_path)) as conn, conn:
+                conn.execute("""
+                    UPDATE wp_cf7_n8n_outbox SET status=?, retry_count=?, last_error=?, updated_at=?
+                    WHERE id=? AND status='PENDING' AND retry_count=?
+                """, (status, attempts, error, datetime.now(timezone.utc).isoformat(),
+                      item["id"], item["retry_count"]))
+                current, saved_error = conn.execute(
+                    "SELECT status, last_error FROM wp_cf7_n8n_outbox WHERE id=?", (item["id"],)
+                ).fetchone()
+            result = {"id": item["id"], "submission_id": key, "status": current}
+            if saved_error:
+                result["error"] = saved_error
+            results.append(result)
         return results
 
     def get_outbox_items(self) -> List[Dict[str, Any]]:

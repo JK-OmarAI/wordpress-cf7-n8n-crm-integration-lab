@@ -1,5 +1,13 @@
 # WordPress Contact Form 7 → n8n CRM Integration Lab — V2
 
+**December 27 · V2 reliability update** — The CRM now returns HTTP 409 for a conflicting replay, without echoing stored contact details. An identical replay still receives its original receipt. Late retries in the Python model cannot undo a confirmed delivery, and the mock mirror refuses to replace a different row.
+
+[Reproduce the checks](TESTING.md) · [Mobile preview](docs/v2-reliability/delivery-390.png) · [Four replay examples](https://github.com/JK-OmarAI/automation-portfolio-v2/tree/main/11-crm-evidence)
+
+![Local synthetic mirror with three deliveries and one pending row](docs/v2-reliability/delivery-1440.png)
+
+The earlier live acceptance below describes its original revision. This update was tested offline with SQLite, FastAPI and Node fixtures.
+
 [![Project Classification: Independent Local Reference Implementation](https://img.shields.io/badge/Classification-Independent%20Reference%20Implementation-blue.svg)](#disclaimer--integrity-notice)
 [![Data: Synthetic Only](https://img.shields.io/badge/Data-Synthetic%20Only-green.svg)](#disclaimer--integrity-notice)
 [![n8n: v2.46.6 Stable](https://img.shields.io/badge/n8n-v2.46.6%20Stable-orange.svg)](https://n8n.io)

@@ -14,6 +14,24 @@ from crm.sheet_preview import preview
 
 
 class SheetsTests(unittest.TestCase):
+    def test_mock_conflict_after_lost_ack_preserves_foreign_row(self):
+        database.insert_lead(self.lead)
+        write = sheets.mock_write
+
+        def lost(*args):
+            write(*args)
+            raise TimeoutError()
+
+        with patch.object(sheets, 'mock_write', lost):
+            self.assertTrue(sheets.process_one())
+        self.assertEqual(self.jobs(), [('PENDING', 1, 'TRANSPORT')])
+        self.sql("""UPDATE mock_sheet SET cells='["another-lead"]' WHERE row_number=2""")
+        self.clock.return_value += 6
+        self.assertTrue(sheets.process_one())
+        self.assertEqual(self.jobs(), [('FAILED', 2, 'ROW_OCCUPIED')])
+        self.assertEqual(self.sql('SELECT * FROM mock_sheet'), [(2, '["another-lead"]')])
+        self.https.assert_not_called()
+
     def setUp(self):
         tmp = self.enterContext(tempfile.TemporaryDirectory())
         self.enterContext(patch.dict(os.environ, CRM_DATABASE_PATH=str(Path(tmp) / "crm.db"),

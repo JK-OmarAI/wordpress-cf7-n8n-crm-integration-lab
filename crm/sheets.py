@@ -47,8 +47,12 @@ def mock_write(row, cells):
         if fault:
             check_status(fault[0])
         db.execute("""INSERT INTO mock_sheet(row_number, cells) VALUES (?, ?)
-                      ON CONFLICT(row_number) DO UPDATE SET cells=excluded.cells""",
+                      ON CONFLICT(row_number) DO NOTHING""",
                    (row, json.dumps(cells)))
+        # Retried acknowledgements may only confirm the very same row.
+        saved = db.execute("SELECT cells FROM mock_sheet WHERE row_number=?", (row,)).fetchone()
+        if json.loads(saved[0]) != list(cells):
+            raise DeliveryError("ROW_OCCUPIED")
 
 
 def check_status(status, retry_after=""):

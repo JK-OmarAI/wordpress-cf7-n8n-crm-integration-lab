@@ -1,11 +1,12 @@
-from pydantic import BaseModel, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 from typing import Optional
 import re
 
 class LeadCreate(BaseModel):
+    model_config = ConfigDict(str_strip_whitespace=True)
     submission_id: str = Field(..., description="Unique idempotency key from WordPress Contact Form 7", min_length=8, max_length=128)
     full_name: str = Field(..., min_length=2, max_length=100)
-    email: str = Field(..., description="Lead contact email address")
+    email: str = Field(..., description="Lead contact email address", max_length=254)
     phone: Optional[str] = Field(None, max_length=30)
     company: Optional[str] = Field(None, max_length=100)
     service_required: str = Field(..., min_length=2, max_length=100)

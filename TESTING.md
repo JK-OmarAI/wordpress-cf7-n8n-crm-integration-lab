@@ -1,5 +1,17 @@
 # Local verification
 
+## December 27 · Reliability regression suite
+
+Use Python 3.11 in an isolated environment and Node 24. The Python test client requires the development dependencies.
+
+```sh
+python -m pip install -r requirements-dev.txt
+python -B -m pytest -q tests
+node --test tests/test_n8n_workflow.cjs
+```
+
+46 Python checks and 14 Node tests cover this revision. Direct CRM conflicts, delayed outbox failures and occupied mock rows are part of the suite. These offline checks do not activate n8n, send mail or write to Google. The service acceptance results below are historical.
+
 ## V2 acceptance — 2026-12-26
 
 **Approved by JK as an independent local reference implementation.** The tested runtime baseline is [`e47a5c8b3fb342d107b8c06bd37d4293661f21ef`](https://github.com/JK-OmarAI/wordpress-cf7-n8n-crm-integration-lab/commit/e47a5c8b3fb342d107b8c06bd37d4293661f21ef). This documentation-only acceptance update does not change the tested runtime or test files.
