@@ -23,8 +23,12 @@ No services are exposed to the public Internet or bound to `0.0.0.0`. Cloudflare
 ### C. Webhook Secret Authentication
 Every webhook dispatched from WordPress to n8n must include an `X-Webhook-Secret` header. Submissions missing this header or providing an invalid token are immediately rejected with `HTTP 401 Unauthorized`.
 
-### D. PII Masking & Safe Logging
-Console output and log files produced by the Mock CRM, WordPress harness, and n8n engine mask email usernames (`j***@example.com`) and phone numbers. Passwords, API tokens, and webhook secrets are strictly scrubbed from logs.
+### D. Local data and logs
+The lab uses synthetic data. CRM request logs mask the email username. WordPress, SQLite, Mailpit and n8n execution history can retain complete form values. Keep their files, screenshots and logs private until reviewed. The CRM API and mock preview are unauthenticated. Host loopback bindings do not restrict outbound traffic or authenticate other local processes.
+
+### E. Optional spreadsheet boundary
+
+Keep the mirror off or in mock mode unless a dedicated Google sandbox is approved. The mock preview escapes HTML and has no fault-control endpoint. The sandbox client uses a fixed HTTPS host, a mounted token file, row ownership checks, RAW input and formula-prefix neutralization. An @example.invalid address is a guardrail. The operator must also keep all other fields synthetic. See [sandbox setup and limitations](docs/sheets/README.md).
 
 ---
 

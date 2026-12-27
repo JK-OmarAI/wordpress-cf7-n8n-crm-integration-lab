@@ -2,15 +2,17 @@
 
 **Project:** WordPress Contact Form 7 → n8n → Mock CRM Integration Lab  
 **Classification:** Independent Local Technical Reference Implementation  
-**Data Policy:** 100% Synthetic Demonstration Data | Zero External Leakage  
+**Data Policy:** Synthetic demonstration data only. The optional Google sandbox requires separate authorization.
 
 ---
 
 ## 1. System Overview
 
-The integration lab solves the fragility of traditional webhook-based form integrations by introducing two critical reliability layers:
-1. **The Client-Side Durable Outbox (WordPress):** Guarantees at-least-once delivery from WordPress even during network timeouts, downstream maintenance, or n8n restarts.
-2. **The Server-Side Idempotency Gate (Mock CRM):** Guarantees exactly-once persistence using deterministic submission keys, neutralizing duplicate records caused by client retries or rapid re-submits.
+1. WordPress stores a pending event before the first webhook request. A matching acknowledgement marks it delivered. Five unsuccessful attempts require review.
+2. SQLite keeps a single CRM row per submission ID. A new form submission can generate a different ID even if the form values match. A replay of an already delivered event stops at the WordPress outbox. An SMTP refusal leaves the event pending, so n8n can use the existing CRM ID and retry the notification.
+3. When enabled, the CRM writes a job in the same transaction as the lead. A background worker processes the job after commit. Its status is separate from the WordPress acknowledgement. See the [Sheets architecture and failure cases](docs/sheets/README.md).
+
+![PLAN X data flow](docs/sheets/architecture.svg)
 
 ---
 
@@ -41,7 +43,7 @@ sequenceDiagram
         n8n->>CRM: POST /api/leads (Idempotency Key: submission_id)
         
         alt First-Time Submission
-            CRM->>CRM: Commit to SQLite (id=1, is_duplicate=False)
+            CRM->>CRM: Commit lead and optional Sheets job together
             CRM-->>n8n: HTTP 201 Created (Lead ID)
         else Replay / Duplicate Submission
             CRM->>CRM: Query existing submission_id
@@ -52,7 +54,7 @@ sequenceDiagram
         Mail-->>n8n: Message Accepted (Zero external dispatch)
         n8n-->>WP: HTTP 200 OK (COMMITTED)
         WP->>Outbox: Update status = DELIVERED
-        WP-->>Visitor: Green confirmation screen
+        WP-->>Visitor: CF7 form response
     end
 ```
 
@@ -64,8 +66,7 @@ The custom WordPress plugin implements an outbox queue state machine:
 
 ```mermaid
 stateDiagram-v2
-    [*] --> PENDING: Dispatch failed or acknowledgement invalid
-    [*] --> DELIVERED: Matching COMMITTED acknowledgement
+    [*] --> PENDING: Persist before dispatch
     PENDING --> DELIVERED: Matching COMMITTED acknowledgement
     PENDING --> PENDING: Network Timeout / HTTP 5xx (Retry < 5)
     PENDING --> FAILED: Exhausted Retries (Retry >= 5)

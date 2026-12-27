@@ -61,6 +61,18 @@ Without all three flags the runner exits before connecting. The first flag recor
 
 Use the process exit code and final PASS together. Forced termination can leave partial evidence or a service stopped. Check both service states after interruption. Record printed PlanX markers, submission IDs, CRM IDs and Mailpit IDs. Normal success creates three synthetic leads, three outbox entries, two WordPress emails, three workflow notifications and execution history. Never reset storage. Only individually confirmed synthetic records are cleanup candidates with owner approval.
 
+## PLAN X mock Sheets extension
+
+Run the offline discovery command above for storage, concurrency, error handling, formula safety and the simulated Google API contract. [Setup](docs/sheets/README.md) uses a reserved lab with Sheets in mock mode. The E2E runner refuses a sandbox destination. Keep the same preflight requirements and permissions as the V2 runner. Use a fresh diagnostics path.
+
+```sh
+python -B tests/e2e_cf7.py --confirmed-local-routing --allow-lab-n8n-restart --allow-lab-mailpit-restart --mock-sheets --diagnostic-file /path/outside/disposable-lab/plan-x.jsonl
+```
+
+This runs V2 first, checks those three leads against the mock, submits three more forms concurrently and then injects 429 and 503 separately. Each fault must leave an unwritten pending job while the CRM and notification are present. After recovery, the row must match the original submission ID and CRM ID, and the same notification must remain. Expect eight new leads and eight correlated n8n notifications. The mock fault affects the whole test database. Use no other traffic. The runner clears each fault in a finally block. After an abrupt termination, check the mock_fault table and clear only the reserved synthetic fixture before resuming.
+
+[Mock results](docs/sheets/results.md) cover isolated recovery tests. [Live validation](docs/sheets/live.md) covers the separate, file-authorized Google run and API readback.
+
 ## Historical: CRM V2 initial review on 2026-12-26
 
 | Check | Result |

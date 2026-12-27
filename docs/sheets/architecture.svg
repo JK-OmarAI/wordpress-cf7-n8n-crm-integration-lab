@@ -1,0 +1,45 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1280" height="660" viewBox="0 0 1280 660" role="img" aria-labelledby="title description">
+<title id="title">Lead capture and the optional Sheets worker</title>
+<desc id="description">Contact Form 7 dispatches through the WordPress outbox to n8n. CRM storage and the optional Sheets job commit together. n8n sends email and responds to WordPress. A separate worker retries the same spreadsheet row.</desc>
+<defs>
+  <marker id="arrow" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto-start-reverse"><path fill="#f05661" d="M0 0L8 4 0 8Z"/></marker>
+  <style>
+    text{font:19px 'Space Grotesk',system-ui,sans-serif;fill:#d1ced4}
+    .heading{font-size:35px;font-weight:700;fill:#f4f4f6}
+    .title{font-size:23px;font-weight:650;fill:#f4f4f6}
+    .label{font-size:16px;font-weight:700;letter-spacing:1.6px;fill:#f05661}
+    .node{fill:#13151b;stroke:#46434c;stroke-width:2}
+    .link{fill:none;stroke:#f05661;stroke-width:2.5;marker-end:url(#arrow)}
+  </style>
+</defs>
+<rect width="1280" height="660" fill="#060608" rx="18"/>
+<text x="50" y="52" class="label">BLACKWALL   /   PLAN X     •     SYNTHETIC LAB</text>
+<text x="50" y="103" class="heading">One lead, two independent retry paths</text>
+<g class="node">
+  <rect x="50" y="164" width="250" height="122" rx="13"/>
+  <rect x="360" y="164" width="224" height="122" rx="13"/>
+  <rect x="644" y="164" width="290" height="122" rx="13"/>
+  <rect x="994" y="164" width="236" height="122" rx="13"/>
+</g>
+<g text-anchor="middle">
+  <text x="175" y="201" class="title">WordPress + CF7</text><text x="175" y="234">MariaDB outbox</text><text x="175" y="261">Stable submission ID</text>
+  <text x="472" y="201" class="title">n8n</text><text x="472" y="234">Check secret</text><text x="472" y="261">Validate fields</text>
+  <text x="789" y="201" class="title">FastAPI CRM</text><text x="789" y="234">One SQLite transaction</text><text x="789" y="261">Lead + optional job</text>
+  <text x="1112" y="201" class="title">n8n → Mailpit</text><text x="1112" y="234">Local notification</text><text x="1112" y="261">after CRM commit</text>
+</g>
+<path class="link" d="M300 225H356"/><path class="link" d="M584 225H640"/><path class="link" d="M934 225H990"/>
+<path class="link" d="M1112 286V342H175V290"/>
+<text x="345" y="328">WordPress marks delivery on a matching acknowledgement</text>
+<rect x="50" y="397" width="1180" height="212" rx="18" fill="#280f15"/>
+<path class="link" stroke-dasharray="7 7" d="M902 286V426H640V463"/>
+<text x="82" y="438" class="label">OPTIONAL SHEETS MIRROR   /   OFF BY DEFAULT</text>
+<rect x="80" y="468" width="340" height="112" rx="12" fill="#13151b"/>
+<rect x="480" y="468" width="320" height="112" rx="12" fill="#13151b"/>
+<rect x="860" y="468" width="340" height="112" rx="12" fill="#13151b"/>
+<g text-anchor="middle">
+  <text x="250" y="502" class="title">Retry queue</text><text x="250" y="533">Backoff for temporary faults</text><text x="250" y="560">Review after 6 attempts</text>
+  <text x="640" y="502" class="title">Background worker</text><text x="640" y="533">Neutralize formula prefixes</text><text x="640" y="560">Row = CRM ID + 1</text>
+  <text x="1030" y="502" class="title">One destination</text><text x="1030" y="533">Local mock or Google sandbox</text><text x="1030" y="560">4 sandbox rows verified</text>
+</g>
+<path class="link" marker-start="url(#arrow)" d="M426 524H475"/><path class="link" d="M800 524H855"/>
+</svg>

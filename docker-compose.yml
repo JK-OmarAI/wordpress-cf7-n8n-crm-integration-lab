@@ -81,9 +81,12 @@ services:
     ports:
       - "127.0.0.1:8000:8000"
     environment:
+      - SHEETS_MODE=${SHEETS_MODE:-off}
+      - SHEETS_SANDBOX_ID=${SHEETS_SANDBOX_ID:-}
       - CRM_DATABASE_PATH=/app/data/crm_leads.sqlite3
     volumes:
       - crm_data:/app/data
+      - ./wordpress/themes/cf7-lab-theme/fonts:/app/fonts:ro
     healthcheck:
       test: ["CMD", "curl", "-f", "http://127.0.0.1:8000/health"]
       interval: 10s

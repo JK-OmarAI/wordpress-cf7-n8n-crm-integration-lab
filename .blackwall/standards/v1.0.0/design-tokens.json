@@ -1,0 +1,28 @@
+{
+  "version": "1.0.0",
+  "source": "BLACKWALL hub src/index.css, blob f808d6644c8f20bb7af283efcb917f21bf816a14",
+  "color": {
+    "bg-obsidian": "#060608",
+    "bg-graphite": "#0d0e12",
+    "bg-surface": "#13151b",
+    "bg-surface-hover": "#181b22",
+    "border-hairline": "rgba(255,255,255,0.09)",
+    "border-strong": "rgba(255,255,255,0.16)",
+    "text-primary": "#f4f4f6",
+    "text-secondary": "#b4b9c4",
+    "text-muted": "#848b99",
+    "accent-crimson": "#c81e2b",
+    "accent-crimson-bright": "#f05661",
+    "accent-readable": "#f05661"
+  },
+  "fonts": {
+    "en": ["Space Grotesk", "system-ui", "sans-serif"],
+    "ar": ["Cairo", "system-ui", "sans-serif"],
+    "mono": ["JetBrains Mono", "ui-monospace", "monospace"]
+  },
+  "recommendations": {
+    "spacingPx": [4, 8, 12, 16, 24, 32, 48, 64],
+    "motionMs": 180,
+    "reduceMotion": true
+  }
+}

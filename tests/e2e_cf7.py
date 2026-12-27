@@ -115,6 +115,9 @@ def preflight():
     check(wp('echo (int)(get_option("cf7_n8n_webhook_url")==="http://n8n:5678/webhook/cf7-intake"'
              ' && class_exists("CF7_N8N_Integration") && class_exists("WPCF7_ContactForm"));') == "1",
           "Wrong WP webhook or missing plugin")
+    mode = docker("exec", CRM, "python", "-c",
+                  "import os; print(os.getenv('SHEETS_MODE','off'))")
+    check(mode in ("off", "mock"), "Live runner requires off or local mock mode")
     wait_ready()
     request(8000, "/health")
     check(json.loads(request(8025, "/api/v1/messages?limit=1"))["total"] < 490,
@@ -223,7 +226,10 @@ def smtp_failure(name, previous_name, previous_mail):
         submit(name, expected_status="mail_failed")
         sid = event(name, "PENDING")
         committed_id = crm_id(name, sid)
-        for _ in range(10):
+        # A stopped SMTP container can leave DNS or socket resolution in flight.
+        # Require a terminal error before restoring Mailpit, even on a slow host.
+        deadline = time.monotonic() + 150
+        while time.monotonic() < deadline:
             execution = latest_webhook_execution()
             if (execution and (before is None or execution["id"] != before["id"])
                     and execution["status"] == "error"):
@@ -262,10 +268,12 @@ def capture_diagnostic(state, error, output=None):
         output.flush()
 
 
-def run(state=None):
+def run(state=None, mock_sheets=False):
     if state is not None:
         state["stage"] = "preflight"
     preflight()
+    if mock_sheets:
+        mock_state("ready")
     if state is not None:
         before = latest_webhook_execution()
         state["after_execution"] = int(before["id"]) if before else 0
@@ -303,6 +311,86 @@ def run(state=None):
         state.update(stage="smtp_failure_recovery", marker=smtp)
     smtp_failure(smtp, outage, first[1])
     print("PASS: CF7, duplicate replay, n8n outage/recovery and SMTP failure/recovery")
+    return normal, outage, smtp
+
+
+def mock_state(action="inspect"):
+    # Run inside the lab CRM only. No fault-control endpoint is exposed.
+    code = """
+import database, json, os, sys
+if os.getenv('SHEETS_MODE') != 'mock':
+    raise SystemExit(2)
+with database.get_connection() as db:
+    action = sys.argv[1]
+    if action in ('429','503'):
+        db.execute('INSERT INTO mock_fault VALUES (1,?)', (int(action),))
+    elif action == 'clear':
+        db.execute('DELETE FROM mock_fault WHERE id=1')
+    elif action == 'ready':
+        if db.execute("SELECT 1 FROM sheet_jobs WHERE state!='DELIVERED'").fetchone():
+            raise SystemExit(3)
+        if db.execute('SELECT 1 FROM mock_fault').fetchone():
+            raise SystemExit(4)
+    rows = db.execute('''SELECT l.submission_id, j.state, j.attempts, j.error, m.cells
+                         FROM sheet_jobs j JOIN leads l ON l.id=j.lead_id
+                         LEFT JOIN mock_sheet m ON m.row_number=j.lead_id+1
+                         WHERE j.target='mock' ORDER BY l.id DESC LIMIT 50''')
+    print(json.dumps({sid:[state,n,error,json.loads(data) if data else None]
+                      for sid,state,n,error,data in rows}))
+"""
+    return json.loads(docker("exec", CRM, "python", "-c", code, action))
+
+
+def wait_sheet(sid, expected, attempts, error=None):
+    deadline = time.monotonic() + 90
+    while time.monotonic() < deadline:
+        job = mock_state().get(sid)
+        # Multiple backoff intervals can elapse during slow Docker probes.
+        if (job and job[0] == expected and job[2] == error
+                and (job[1] == attempts if expected == "DELIVERED" and attempts == 1
+                     else attempts <= job[1] <= 6)):
+            print("Sheets mock", sid, expected, job[1], error or "", flush=True)
+            return job[3]
+        time.sleep(0.5)
+    raise AssertionError(f"Unexpected Sheets state for {sid}: {job[:3] if job else None}")
+
+
+def verify_mirror(name, attempts=1):
+    sid = event(name, "DELIVERED")
+    lead_id, ids = verify(name, sid)
+    cells = wait_sheet(sid, "DELIVERED", attempts)
+    check(cells and len(cells) == 9 and cells[:2] == [sid, str(lead_id)]
+          and cells[3:5] == [name, name.lower() + "@example.invalid"], "Wrong mock row")
+    return lead_id, ids
+
+
+def sheets_matrix(markers, state):
+    from concurrent.futures import ThreadPoolExecutor
+
+    state["stage"] = "mock_correlation"
+    for name in markers:
+        verify_mirror(name)
+    state["stage"] = "concurrent_submissions"
+    batch = ["PlanX" + uuid.uuid4().hex[:20] for _ in range(3)]
+    with ThreadPoolExecutor(3) as pool:
+        list(pool.map(submit, batch))
+    check(len({verify_mirror(name)[0] for name in batch}) == 3, "Concurrent lead collision")
+    for status in ("429", "503"):
+        state["stage"] = "mock_" + status
+        name = "PlanX" + uuid.uuid4().hex[:20]
+        state["marker"] = name
+        mock_state("ready")
+        mock_state(status)
+        try:
+            submit(name)
+            sid = event(name, "DELIVERED")
+            check(wait_sheet(sid, "PENDING", 1, "HTTP_" + status) is None,
+                  "Unexpected write during mock fault")
+            original = verify(name, sid)
+        finally:
+            mock_state("clear")
+        check(verify_mirror(name, 2) == original, "Sheets recovery changed CRM or email")
+    print("PASS: mock Sheets correlation, concurrency, quota and outage recovery")
 
 
 if __name__ == "__main__":
@@ -310,6 +398,8 @@ if __name__ == "__main__":
     parser.add_argument("--confirmed-local-routing", action="store_true")
     parser.add_argument("--allow-lab-n8n-restart", action="store_true")
     parser.add_argument("--allow-lab-mailpit-restart", action="store_true")
+    parser.add_argument("--mock-sheets", action="store_true",
+                        help="Also test concurrent submissions and fault the reserved local mock")
     parser.add_argument("--diagnostic-file", type=Path, help="New JSONL file outside the disposable lab for sanitized failure metadata")
     flags = parser.parse_args()
     if not (flags.confirmed_local_routing and flags.allow_lab_n8n_restart
@@ -318,7 +408,9 @@ if __name__ == "__main__":
     state = {"stage": "preflight", "preflight_passed": False, "after_execution": 0}
     output = flags.diagnostic_file.open("x", encoding="utf-8") if flags.diagnostic_file else None
     try:
-        run(state)
+        markers = run(state, flags.mock_sheets)
+        if flags.mock_sheets:
+            sheets_matrix(markers, state)
     except Exception as error:
         capture_diagnostic(state, error, output)
         raise

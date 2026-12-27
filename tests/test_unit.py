@@ -14,6 +14,14 @@ from crm.database import mask_email
 
 
 class EvidenceTests(unittest.TestCase):
+    def test_sheet_probe_accepts_elapsed_retries_but_requires_expected_fault(self):
+        with patch.object(live, "mock_state", side_effect=[
+                {"sid": ["PENDING", 1, "HTTP_503", None]},
+                {"sid": ["PENDING", 2, "HTTP_429", None]}]) as query, \
+                patch.object(live.time, "sleep"), patch("builtins.print"):
+            self.assertIsNone(live.wait_sheet("sid", "PENDING", 1, "HTTP_429"))
+            self.assertEqual(query.call_count, 2)
+
     def test_diagnostic_after_preflight_writes_sanitized_report(self):
         from io import StringIO
         import json
@@ -115,6 +123,18 @@ class EvidenceTests(unittest.TestCase):
              patch.object(live, "docker", return_value="false") as cli, \
              patch.object(live, "submit", side_effect=OSError), patch.object(live, "wait_ready"):
             with self.assertRaises(OSError):
+                live.smtp_failure("smtp", "previous", ["old"])
+            cli.assert_called_with("start", live.MAIL)
+
+    def test_smtp_still_running_times_out_and_restores_mailpit(self):
+        with patch.object(live, "latest_webhook_execution",
+                          side_effect=[None, {"id": 3, "status": "running"}]), \
+                patch.object(live, "docker", return_value="false") as cli, \
+                patch.object(live, "submit"), patch.object(live, "event", return_value="key"), \
+                patch.object(live, "crm_id", return_value=1), patch.object(live, "wait_ready"), \
+                patch.object(live.time, "monotonic", side_effect=[0, 1, 151]), \
+                patch.object(live.time, "sleep"):
+            with self.assertRaisesRegex(AssertionError, "did not reach an error"):
                 live.smtp_failure("smtp", "previous", ["old"])
             cli.assert_called_with("start", live.MAIL)
 
