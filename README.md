@@ -1,5 +1,7 @@
 # WordPress Contact Form 7 → n8n CRM Integration Lab — V2
 
+![The CRM stores the lead once. Identical retries find that row. Changed submissions under the same ID return HTTP 409.](docs/overview.png)
+
 **December 27 · V2 reliability update** — The CRM now returns HTTP 409 for a conflicting replay, without echoing stored contact details. An identical replay still receives its original receipt. Late retries in the Python model cannot undo a confirmed delivery, and the mock mirror refuses to replace a different row.
 
 [Reproduce the checks](TESTING.md) · [Mobile preview](docs/v2-reliability/delivery-390.png) · [Four replay examples](https://github.com/JK-OmarAI/automation-portfolio-v2/tree/main/11-crm-evidence)
@@ -8,12 +10,7 @@
 
 The earlier live acceptance below describes its original revision. This update was tested offline with SQLite, FastAPI and Node fixtures.
 
-[![Project Classification: Independent Local Reference Implementation](https://img.shields.io/badge/Classification-Independent%20Reference%20Implementation-blue.svg)](#disclaimer--integrity-notice)
-[![Data: Synthetic Only](https://img.shields.io/badge/Data-Synthetic%20Only-green.svg)](#disclaimer--integrity-notice)
-[![n8n: v2.46.6 Stable](https://img.shields.io/badge/n8n-v2.46.6%20Stable-orange.svg)](https://n8n.io)
-[![FastAPI: 0.162](https://img.shields.io/badge/FastAPI-0.162-teal.svg)](https://fastapi.tiangolo.com)
-[![Docker: Compose v2](https://img.shields.io/badge/Docker-Compose%20v2%20Ready-2496ED.svg)](docker-compose.yml)
-[![License: MIT](https://img.shields.io/badge/License-MIT-purple.svg)](LICENSE)
+[Local setup](SETUP.md) · [Architecture](ARCHITECTURE.md) · [Security](SECURITY.md) · [MIT license](LICENSE)
 
 > [!IMPORTANT]
 > **DISCLAIMER & INTEGRITY NOTICE:**  
@@ -31,35 +28,24 @@ A separate CRM worker mirrors each new lead to a fixed row. The original form, n
 
 ## 1. Project Overview
 
-Web form integrations commonly suffer from silent delivery failures caused by unauthenticated mail transfer agents (`wp_mail`), external API rate limits, transient network partitions, or downstream CRM downtime.
+Follow the same submission ID from WordPress to the CRM. The form plugin queues the request in its outbox. The n8n workflow checks the webhook secret and validates the lead before sending it to FastAPI. The CRM commits a SQLite record before n8n notifies the local mail sandbox. An optional worker copies the lead to a spreadsheet independently.
 
-This reference implementation provides an end-to-end, fault-tolerant integration lab connecting **WordPress Contact Form 7** to **n8n** and an internal **FastAPI + SQLite Mock CRM**, with transactional email notifications safely captured inside a local **Mailpit** sandbox:
+| Checkpoint | What to verify |
+| --- | --- |
+| [Form acceptance](docs/screenshots/01_landing_page_demo.svg) | The outbox holds the submitted data under a stable ID. |
+| [Workflow](docs/screenshots/02_n8n_workflow_canvas.svg) | The CRM acknowledges the same submission after validation. |
+| [Mailpit](docs/screenshots/03_mailpit_inbox.svg) | The local inbox contains the expected notification for that lead. |
 
-```mermaid
-flowchart LR
-    subgraph WP["WordPress Layer (:8088)"]
-        A["WordPress Landing Page<br>[contact-form-7 id='4']"] -->|wpcf7_before_send_mail| B["Custom Plugin<br>cf7-n8n-integration"]
-        B -->|Persistent Buffer| OB[("MariaDB Outbox Table<br>wp_cf7_n8n_outbox")]
-    end
+Confirm both SMTP routes point to Mailpit before any submission. The three diagrams explain the checks. The original captures are collected below.
 
-    subgraph N8N["Orchestration Layer (:5678)"]
-        OB -->|POST X-Webhook-Secret| C["n8n Webhook Intake<br>/webhook/cf7-intake"]
-        C --> D{"Auth Secret &<br>Schema Validation"}
-    end
-
-    subgraph BACKEND["Storage & Sandbox Layer"]
-        D -->|Valid POST /api/leads| CRM[("FastAPI Mock CRM<br>SQLite Idempotency Gate (:8000)")]
-        CRM -->|n8n sends after commit| MP["Mailpit Email Sandbox<br>Local target (:8025)"]
-        CRM -.->|Optional transactional job| S["Sheets worker / local mock or sandbox"]
-        D -->|Validation Error 400| ERR["Granular Webhook Response"]
-    end
-```
-
-The intended mail destination is Mailpit. Confirm both SMTP routes before any submission.
+The SVG guides are maintained directly. The older `scripts/generate_svgs.py` script recreates historical mockups at the same paths. Run it only in a disposable checkout if you need those older illustrations.
 
 ## 2. Historical walkthrough
 
-These local screenshots illustrate the intended flow. They cannot establish current delivery.
+<details>
+<summary>Inspect the five original local captures from form entry to Mailpit</summary>
+
+These earlier screenshots preserve the original software interfaces. They document the captured run only.
 
 ### Step 1: WordPress Contact Form 7 Intake
 The user fills out the responsive lead intake form rendered on the WordPress landing page (`http://127.0.0.1:8088/`):
@@ -85,6 +71,8 @@ The FastAPI mock CRM receives the lead at `POST /api/leads`, validates it via Py
 Mailpit inspects the notification email sent by n8n via SMTP (`mailpit:1025`):
 
 ![Mailpit Captured Email Notification](docs/screenshots/05_mailpit_captured_email.png)
+
+</details>
 
 ---
 
