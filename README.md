@@ -26,6 +26,29 @@ A separate CRM worker mirrors each new lead to a fixed row. The original form, n
 
 [Setup and recovery](docs/sheets/README.md) | [Architecture](docs/sheets/architecture.svg) | [Demo](docs/sheets/demo.mp4) | [Test evidence and limitations](docs/sheets/results.md)
 
+<!-- BW-VA1 -->
+## Workflow map
+
+A saved lead can still lose its receipt. WordPress retries the same submission ID.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/visual-architecture/workflow-dark.png">
+  <img src="docs/visual-architecture/workflow-light.png" alt="WordPress to CRM · CF7 form → n8n checks → Mock CRM → Notify Mailpit" width="100%">
+</picture>
+
+[Light SVG](docs/visual-architecture/workflow-light.svg) · [Dark SVG](docs/visual-architecture/workflow-dark.svg) · [Source references](docs/visual-architecture/SOURCES.md) · [Editable data](docs/visual-architecture/diagram.json)
+
+<details>
+<summary>System architecture</summary>
+
+![WordPress to CRM components and boundaries](docs/visual-architecture/architecture.png)
+
+[Open architecture SVG](docs/visual-architecture/architecture.svg)
+
+</details>
+
+<!-- /BW-VA1 -->
+
 ## 1. Project Overview
 
 Follow the same submission ID from WordPress to the CRM. The form plugin queues the request in its outbox. The n8n workflow checks the webhook secret and validates the lead before sending it to FastAPI. The CRM commits a SQLite record before n8n notifies the local mail sandbox. An optional worker copies the lead to a spreadsheet independently.

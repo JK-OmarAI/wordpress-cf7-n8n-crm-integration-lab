@@ -1,0 +1,285 @@
+{
+  "title": "WordPress to CRM",
+  "context": "CF7  /  n8n  /  MOCK CRM",
+  "summary": "A saved lead can still lose its receipt. WordPress retries the same submission ID.",
+  "references": {
+    "1": {
+      "title": "WordPress outbox",
+      "spans": [
+        {
+          "file": "wordpress/plugins/cf7-n8n-integration/cf7-n8n-integration.php",
+          "start": 132,
+          "end": 263
+        }
+      ]
+    },
+    "2": {
+      "title": "Workflow",
+      "spans": [
+        {
+          "file": "n8n/workflow.json",
+          "start": 1,
+          "end": 221
+        }
+      ]
+    },
+    "3": {
+      "title": "Mock CRM",
+      "spans": [
+        {
+          "file": "crm/app.py",
+          "start": 91,
+          "end": 108
+        },
+        {
+          "file": "crm/database.py",
+          "start": 64,
+          "end": 92
+        }
+      ]
+    },
+    "4": {
+      "title": "Sheet jobs",
+      "spans": [
+        {
+          "file": "crm/sheets.py",
+          "start": 43,
+          "end": 164
+        },
+        {
+          "file": "crm/app.py",
+          "start": 29,
+          "end": 37
+        },
+        {
+          "file": "crm/database.py",
+          "start": 7,
+          "end": 17
+        }
+      ]
+    }
+  },
+  "flow": [
+    {
+      "icon": "text",
+      "label": "CF7 form",
+      "detail": "Save to outbox",
+      "sources": [
+        "1"
+      ]
+    },
+    {
+      "icon": "shield",
+      "label": "n8n checks",
+      "detail": "Auth and fields",
+      "sources": [
+        "2"
+      ]
+    },
+    {
+      "icon": "db",
+      "label": "Mock CRM",
+      "detail": "Insert or replay",
+      "sources": [
+        "3"
+      ]
+    },
+    {
+      "icon": "mail",
+      "label": "Notify Mailpit",
+      "detail": "n8n sends receipt",
+      "sources": [
+        "2",
+        "1"
+      ]
+    }
+  ],
+  "branches": [
+    {
+      "parent": 0,
+      "condition": "Save fails",
+      "icon": "stop",
+      "label": "Abort form",
+      "detail": "No dispatch",
+      "sources": [
+        "1"
+      ]
+    },
+    {
+      "parent": 1,
+      "condition": "Invalid",
+      "icon": "stop",
+      "label": "Error reply",
+      "detail": "400, 401 or 503",
+      "sources": [
+        "2"
+      ]
+    },
+    {
+      "parent": 2,
+      "condition": "Same ID, new data",
+      "icon": "alert",
+      "label": "CRM conflict",
+      "detail": "HTTP 409",
+      "sources": [
+        "3"
+      ]
+    },
+    {
+      "parent": 3,
+      "condition": "No valid receipt",
+      "icon": "clock",
+      "label": "Retry pending",
+      "detail": "Fail on attempt 5",
+      "sources": [
+        "1"
+      ]
+    }
+  ],
+  "routes": [],
+  "architecture": [
+    {
+      "name": "WordPress and n8n",
+      "nodes": [
+        {
+          "icon": "text",
+          "label": "CF7 outbox",
+          "detail": "Send by ID",
+          "sources": [
+            "1",
+            "2",
+            "3"
+          ]
+        },
+        {
+          "icon": "flow",
+          "label": "n8n webhook",
+          "detail": "Validate the form",
+          "sources": [
+            "1",
+            "2",
+            "3"
+          ]
+        },
+        {
+          "icon": "db",
+          "label": "FastAPI + SQLite",
+          "detail": "Keep one lead",
+          "sources": [
+            "1",
+            "2",
+            "3"
+          ]
+        }
+      ],
+      "note": "A matching replay reuses the row. Reusing the ID with different lead data causes a conflict."
+    },
+    {
+      "name": "Receipt path",
+      "nodes": [
+        {
+          "icon": "db",
+          "label": "CRM result",
+          "detail": "Lead and submission IDs",
+          "sources": [
+            "2",
+            "1"
+          ]
+        },
+        {
+          "icon": "mail",
+          "label": "n8n + Mailpit",
+          "detail": "Capture notification",
+          "sources": [
+            "2",
+            "1"
+          ]
+        },
+        {
+          "icon": "shield",
+          "label": "PHP outbox",
+          "detail": "Check both IDs",
+          "sources": [
+            "2",
+            "1"
+          ]
+        }
+      ],
+      "note": "Only a matching COMMITTED reply and a positive lead ID mark delivery. Mail can repeat."
+    },
+    {
+      "name": "Optional mirror",
+      "nodes": [
+        {
+          "icon": "db",
+          "label": "SQLite job",
+          "detail": "Created when enabled",
+          "sources": [
+            "3",
+            "4"
+          ]
+        },
+        {
+          "icon": "clock",
+          "label": "Sheet worker",
+          "detail": "Claim a fixed row",
+          "sources": [
+            "3",
+            "4"
+          ]
+        },
+        {
+          "icon": "grid",
+          "label": "Mock or sandbox",
+          "detail": "Copy synthetic data",
+          "sources": [
+            "3",
+            "4"
+          ]
+        }
+      ],
+      "note": "Off by default. Transient failures can retry. Occupied rows fail without overwriting data."
+    }
+  ],
+  "social": {
+    "icon": "db",
+    "title": [
+      "One form,",
+      "one CRM record."
+    ],
+    "items": [
+      {
+        "icon": "text",
+        "label": "Capture the form",
+        "detail": "WordPress saves a copy before sending.",
+        "sources": [
+          "1",
+          "2",
+          "3"
+        ]
+      },
+      {
+        "icon": "db",
+        "label": "Recognize a retry",
+        "detail": "The mock CRM reuses the original lead.",
+        "sources": [
+          "1",
+          "2",
+          "3"
+        ]
+      },
+      {
+        "icon": "shield",
+        "label": "Check the receipt",
+        "detail": "A lost reply leaves the submission pending.",
+        "sources": [
+          "1",
+          "2",
+          "3"
+        ]
+      }
+    ]
+  },
+  "revision": "bdb7744a4783e7e6367cca78ed39fc1223d38917",
+  "visibility": "Public"
+}
